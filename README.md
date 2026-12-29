@@ -10,11 +10,10 @@
 
 ---
 
-## 🎬 官方宣传片（2 分 08 秒正式版）
+## 🎬 官方宣传片
 
 https://github.com/user-attachments/assets/9c6a65b6-7edf-4bcb-8df0-eda1ed69809c
 
-> 📺 在线无法加载或想收藏原画？可前往 **[v1.0.0 Release](https://github.com/DreamakerL/Little-Rubber-Duck/releases/tag/v1.0.0)** 直接下载 **[1080p 高码率原画母版（27.7 MB）](https://github.com/DreamakerL/Little-Rubber-Duck/releases/download/v1.0.0/Little-Rubber-Duck-Promo-1080p.mp4)**。
 
 ---
 
