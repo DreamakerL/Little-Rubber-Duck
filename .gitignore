@@ -1,0 +1,27 @@
+# Python 缓存与编译产物
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# PyInstaller 打包临时目录与成品（大体积 .exe 放 GitHub Releases，不要 git push 进代码仓库！）
+build/
+dist/
+release/
+*.spec
+*.exe
+
+# 编辑器个人配置与操作系统垃圾文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 运行时本地个人设置与个人学习笔记（不推到公开仓库）
+settings.json
+GitHub零基础发布保姆级教程.md
