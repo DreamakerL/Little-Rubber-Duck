@@ -7,7 +7,7 @@ echo   Desktop Rubber Duck - One-Click Standalone .exe Builder
 echo ========================================================
 echo.
 
-cd /d "%~dp0源代码"
+cd /d "%~dp0code"
 
 echo [1/3] Checking PyInstaller...
 python -m PyInstaller --version >nul 2>&1
@@ -29,8 +29,8 @@ python -m PyInstaller ^
     --onefile ^
     --windowed ^
     --name "DesktopRubberDuck" ^
-    --icon "%~dp0源代码\assets\duck.ico" ^
-    --add-data "%~dp0源代码\assets;assets" ^
+    --icon "%~dp0code\assets\duck.ico" ^
+    --add-data "%~dp0code\assets;assets" ^
     --distpath "%~dp0release" ^
     --workpath "%~dp0build" ^
     --specpath "%~dp0build" ^
@@ -40,7 +40,7 @@ python -m PyInstaller ^
     --exclude-module PySide6.QtQml ^
     --exclude-module PySide6.Qt3DCore ^
     --exclude-module PySide6.QtMultimedia ^
-    "%~dp0源代码\main.py"
+    "%~dp0code\main.py"
 
 if errorlevel 1 (
     echo.

@@ -41,14 +41,14 @@
 ### 方式二：开发者从源码运行 & 二次开发
 ```bash
 # 1. 克隆本仓库
-git clone https://github.com/<你的GitHub用户名>/<你的仓库名>.git
-cd <你的仓库名>
+git clone https://github.com/DreamakerL/Little-Rubber-Duck.git
+cd Little-Rubber-Duck
 
 # 2. 安装唯一第三方依赖
-pip install -r 源代码/requirements.txt
+pip install -r code/requirements.txt
 
 # 3. 直接启动小黄鸭
-python 源代码/main.py
+python code/main.py
 ```
 
 ### 自己动手重新打包 `.exe`
@@ -72,8 +72,8 @@ python 源代码/main.py
 ## 📁 项目结构
 
 ```text
-Code/
-├── 源代码/
+Little-Rubber-Duck/
+├── code/
 │   ├── main.py              # PySide6 图形界面主程序（4 个独立窗口类 + 超详尽逐行新手注释）
 │   ├── duck_brain.py        # 纯 Python 幕后大脑（DialogueEngine + LifeScheduler + 321 条离线语料）
 │   ├── requirements.txt     # 唯一依赖：PySide6-Essentials
