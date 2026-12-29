@@ -22,7 +22,7 @@ Qt是核心常量命名空间，存放窗口标志、鼠标按键、图片缩放
 QTimer负责计时，单位是ms，涉及对象实例化、信号连接、一次性模式
 Signal负责自定义广播，支持定义类属性广播以及传入类型参数，例如Signal(str)
 """
-from PySide6.QtGui import QAction, QActionGroup, QFont, QGuiApplication, QIcon, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QFont, QGuiApplication, QIcon, QImageReader, QPixmap
 """
 QPixmap负责处理图片对象，涉及到类型转换和字典存储
 QIcon负责加载程序和窗口图标，涉及嵌套函数调用
@@ -52,11 +52,30 @@ from duck_brain import INTERVALS, PET_RESPONSES, SKINS, DialogueEngine, LifeSche
 
 DUCK_SIZE = 150
 POMODORO_MINUTES = 25                                                               # 番茄钟默认专注时长（分钟）
+APPEARANCE_MODES = {                                                                # 小黄鸭外观风格字典（静态 PNG / 摇摆 GIF）
+    "png": "经典静态（PNG）",
+    "gif": "摇摆动图（GIF）",
+}
 
 
 def resource_path(rel_path):                                                        # 同时兼容纯源码运行与 PyInstaller 打包后的 .exe（打包后资源解压在 sys._MEIPASS 临时目录）
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return base / rel_path
+
+
+def load_gif_frames(gif_path, size=DUCK_SIZE):                                      # 使用 Qt 原生 QImageReader 预解码透明 GIF 每一帧并抗锯齿缩放，不额外增加第三方依赖
+    reader = QImageReader(str(gif_path))
+    frames = []
+    delay = 50
+    while True:
+        img = reader.read()
+        if img.isNull():
+            break
+        if len(frames) == 0 and reader.nextImageDelay() > 0:
+            delay = reader.nextImageDelay()
+        pix = QPixmap.fromImage(img).scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        frames.append(pix)
+    return frames, delay
 
 
 def play_chime(filename="chime.wav"):                                               # 异步播放 assets/ 下轻柔的“叮~”提示音（SND_ASYNC 不阻塞主界面事件循环）
@@ -169,6 +188,14 @@ class ChatDialog(QDialog):
         self.resize(410, 440)                                                       # 先设定一个大小，但是支持用户更改
 
         root = QVBoxLayout(self)                                                    # 与上一个class中的layout类似，初始化一个跟随self的垂直布局盒子
+        top = QHBoxLayout()
+        top.addWidget(QLabel("和鸭鸭聊聊今天的心情或日常："))
+        top.addStretch(1)
+        clear_btn = QPushButton("清空记录")
+        clear_btn.clicked.connect(self.clear_history)
+        top.addWidget(clear_btn)
+        root.addLayout(top)
+
         self.box = QTextEdit()                                                      # 创建多行文本框作为实例属性(后续open_chat和on_send都要读写它)，下文addWidget会自动把它归入self管理
         self.box.setReadOnly(True)
         root.addWidget(self.box)                                                    # 把多行显示框塞入root盒子里
@@ -205,6 +232,10 @@ class ChatDialog(QDialog):
         self.box.append("我：" + text)
         self.box.append("小黄鸭：" + self.engine.reply_chat(text) + "\n")            # 触发时：读取用户输入并清空输入框，若为空则直接return结束，不为空则追加对话并让引擎回复
 
+    def clear_history(self):
+        self.box.clear()
+        self.input.setFocus()                                                       # 手动清空聊天记录，并把焦点交回输入框方便继续输入
+
 class DebugDialog(QDialog):
     """独立小黄鸭调试窗口：专注 5 步理清卡壳思路，可与聊天窗同时打开。"""
 
@@ -222,10 +253,13 @@ class DebugDialog(QDialog):
         top.addStretch(1)                                                           # 在上面的控件和下面的两个按钮之间设置弹簧，确保一个贴在最左，另外两个贴在最右
         aha_btn = QPushButton("我顿悟啦！")
         reset_btn = QPushButton("换个问题")
+        clear_btn = QPushButton("清空记录")
         aha_btn.clicked.connect(self.on_aha)
         reset_btn.clicked.connect(self.on_reset)
+        clear_btn.clicked.connect(self.clear_history)
         top.addWidget(aha_btn)
         top.addWidget(reset_btn)
+        top.addWidget(clear_btn)
         root.addLayout(top)
 
         self.box = QTextEdit()
@@ -265,6 +299,10 @@ class DebugDialog(QDialog):
     def on_reset(self):
         self.box.append("小黄鸭：好呀，我们重新开始！\n" + self.engine.start_debug() + "\n")    # 重新开始，回到第一步
 
+    def clear_history(self):
+        self.box.clear()
+        self.input.setFocus()                                                       # 手动清空调试消息记录（保留当前调试步骤，不打断思路）
+
 class DuckWindow(QWidget):
     """桌面透明置顶小黄鸭主窗口。"""
 
@@ -273,6 +311,8 @@ class DuckWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.skin = "classic"
+        self.appearance_mode = "png"                                                # 外观模式："png"（默认静态皮肤）或 "gif"（摇摆动图皮肤）
+        self.is_happy = False                                                       # 当前是否处于摸头/顿悟的 2 秒开心状态
         self.interval = 1800
         self.dnd = False
         self.sound_enabled = True                                                   # 是否开启轻柔提示音效（默认开启，右键可随时关闭）
@@ -285,9 +325,19 @@ class DuckWindow(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)                        # 设置标题、固定的大小、特性(无边框、置顶、工具)、属性(透明背景)
 
         self.pixmaps = {}                                                           # 意义在于启动时把 6 张透明 PNG 读进字典，换装和摸头瞬间切换，先存入内存，调用起来更快
+        self.gif_frames = {}                                                        # 同步预解码 6 套透明 GIF 装扮帧序列，GIF 模式下换装不断拍、无白边闪烁
+        self.gif_delay_ms = 50
+        self.gif_frame_idx = 0
         for key in (*SKINS.keys(), "happy"):                                        # *拆包，拿到SKINS字典中的所有键，
             pix = QPixmap(str(resource_path(f"assets/duck_{key}.png")))             # 对每个key拿到相应的图片并成对添入字典，pix是一个QPixmap(像素图)实例，传入图片路径，自带.scaled缩放方法
             self.pixmaps[key] = pix.scaled(DUCK_SIZE, DUCK_SIZE, Qt.KeepAspectRatio, Qt.SmoothTransformation) # scaled方法传入四个参数，X、Y、保持比例、平滑转换(抗锯齿)
+            gif_path = resource_path(f"assets/duck_{key}.gif")
+            if gif_path.exists():
+                frames, delay = load_gif_frames(gif_path, DUCK_SIZE)
+                if frames:
+                    self.gif_frames[key] = frames
+                    if key == "classic":
+                        self.gif_delay_ms = delay
 
         self.label = QLabel(self)                                                   # 将self直接传入QLabel，再传入照片后直接让小黄鸭图片铺满窗口本身，setPixmap方法设置像素图
         self.label.setFixedSize(DUCK_SIZE, DUCK_SIZE)
@@ -306,7 +356,10 @@ class DuckWindow(QWidget):
 
         self.happy_timer = QTimer(self)
         self.happy_timer.setSingleShot(True)                                        #设置单次计时
-        self.happy_timer.timeout.connect(lambda: self.label.setPixmap(self.pixmaps[self.skin])) # 摸头或顿悟后展示 2 秒开心爱心图，再自动切回当前装扮(这里计时器刻意缺一个start)
+        self.happy_timer.timeout.connect(self._end_happy)                           # 摸头或顿悟后展示 2 秒开心爱心图/动图，再自动切回当前装扮
+
+        self.gif_timer = QTimer(self)                                               # 仅在 GIF 外观模式下启动的逐帧刷新闹钟，PNG 模式下关闭以节省资源
+        self.gif_timer.timeout.connect(self._advance_gif_frame)
 
         self.remind_timer = QTimer(self)
         self.remind_timer.timeout.connect(self.on_remind)
@@ -320,13 +373,50 @@ class DuckWindow(QWidget):
         sr = QGuiApplication.primaryScreen().availableGeometry()
         self.move(sr.right() - DUCK_SIZE - 28, sr.bottom() - DUCK_SIZE - 28)        # 初始化窗口位置
 
+    def _active_skin_key(self):
+        return "happy" if self.is_happy else self.skin
+
+    def _refresh_duck_display(self):                                                # 根据当前外观模式（PNG/GIF）和装扮统一刷新小黄鸭画面
+        key = self._active_skin_key()
+        if self.appearance_mode == "gif" and key in self.gif_frames:
+            frames = self.gif_frames[key]
+            self.label.setPixmap(frames[self.gif_frame_idx % len(frames)])
+        else:
+            self.label.setPixmap(self.pixmaps[key])
+
+    def _advance_gif_frame(self):                                                   # GIF 模式下推进到下一帧
+        key = self._active_skin_key()
+        frames = self.gif_frames.get(key)
+        if not frames:
+            return
+        self.gif_frame_idx = (self.gif_frame_idx + 1) % len(frames)
+        self.label.setPixmap(frames[self.gif_frame_idx])
+
+    def set_appearance_mode(self, mode):                                            # 在静态 PNG 与摇摆 GIF 外观之间手动切换，保持当前装扮不变
+        if mode not in APPEARANCE_MODES:
+            return
+        self.appearance_mode = mode
+        if mode == "gif" and self.gif_frames:
+            if not self.gif_timer.isActive():
+                self.gif_timer.start(self.gif_delay_ms)
+        else:
+            self.gif_timer.stop()
+        self._refresh_duck_display()
+
     def set_skin(self, key):
         self.skin = key
-        self.label.setPixmap(self.pixmaps[key])                                     # 切换皮肤方法
+        self.is_happy = False
+        self.happy_timer.stop()
+        self._refresh_duck_display()                                                # 切换皮肤方法（PNG/GIF 模式通用，GIF 下保留当前帧不断拍）
 
     def show_happy(self):
-        self.label.setPixmap(self.pixmaps["happy"])
-        self.happy_timer.start(2000)                                                # 切换happy皮肤，补全上文缺少的start
+        self.is_happy = True
+        self._refresh_duck_display()
+        self.happy_timer.start(2000)                                                # 切换 happy 表情 2 秒（跟随当前 PNG/GIF 模式）
+
+    def _end_happy(self):
+        self.is_happy = False
+        self._refresh_duck_display()
 
     def pet_duck(self):
         self.show_happy()
@@ -394,7 +484,7 @@ class DuckWindow(QWidget):
         if event.button() == Qt.LeftButton:
             self.open_chat_window()                                                 # 仅左键双击打开聊天窗
 
-    def contextMenuEvent(self, event):
+    def build_context_menu(self):                                                   # 构建右键菜单（独立拆分方便复用与单元测试）
         menu = QMenu(self)
         menu.addAction("聊聊生活", self.open_chat_window)
         menu.addAction("小黄鸭调试", self.open_debug_window)
@@ -405,6 +495,15 @@ class DuckWindow(QWidget):
         else:
             pomo_label = f"开启番茄钟（{POMODORO_MINUTES} 分钟）"
         menu.addAction(pomo_label, self.toggle_pomodoro)
+
+        mode_menu = menu.addMenu("外观风格")
+        mode_group = QActionGroup(mode_menu)
+        for mode_key, mode_name in APPEARANCE_MODES.items():
+            act = QAction(mode_name, mode_menu, checkable=True)
+            act.setChecked(self.appearance_mode == mode_key)
+            act.triggered.connect(lambda _c=False, m=mode_key: self.set_appearance_mode(m))
+            mode_group.addAction(act)
+            mode_menu.addAction(act)
 
         skin_menu = menu.addMenu("切换装扮")
         skin_group = QActionGroup(skin_menu)                                        # 在创建Qt实例时传其他实例是将内存托管给后者，后者存在与否与前者直接关联
@@ -437,6 +536,10 @@ class DuckWindow(QWidget):
 
         menu.addSeparator()
         menu.addAction("退出小黄鸭", self.close)                                     # Qt规范：不直接手动调closeEvent，而是调self.close()让Qt打包QCloseEvent后再自动回调closeEvent（像先按门铃而不是破门）
+        return menu
+
+    def contextMenuEvent(self, event):
+        menu = self.build_context_menu()
         menu.exec(event.globalPos())                                                # 获取触发右键菜单瞬间的屏幕整数坐标并弹出菜单；.exec()开启局部事件循环，等用户选完或点外部取消后再返回
 
     def set_interval(self, seconds):
@@ -466,6 +569,7 @@ class DuckWindow(QWidget):
 
     def closeEvent(self, event):                                            # Override .closeEvent()方法
         self.happy_timer.stop()
+        self.gif_timer.stop()
         self.remind_timer.stop()
         self.pomodoro_timer.stop()
         self.bubble.close()
