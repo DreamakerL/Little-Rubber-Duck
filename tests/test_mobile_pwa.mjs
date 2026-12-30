@@ -244,9 +244,9 @@ test("index.html uses relative paths, mobile viewport meta, canvas, 3 tabs, and 
   }
 });
 
-test("sw.js precaches all core files, audio, icons, 18 PNGs, and 18 sprite sheets that exist on disk", async () => {
+test("sw.js precaches all core files, audio, icons, 21 PNGs, and 21 sprite sheets that exist on disk", async () => {
   const swSource = readWww("sw.js");
-  assert.match(swSource, /CACHE_NAME\s*=\s*["']duck-pwa-v1["']/);
+  assert.match(swSource, /CACHE_NAME\s*=\s*["']duck-pwa-v2["']/);
 
   const harness = createSwHarness();
   await harness.dispatchLifecycle("install");
@@ -266,11 +266,13 @@ test("sw.js precaches all core files, audio, icons, 18 PNGs, and 18 sprite sheet
     "./assets/icon-512.png",
     "./assets/chime.wav",
     "./assets/chime_done.wav",
+    "./assets/quack.wav",
+    "./assets/pomodoro_start.wav",
   ];
   const pngLayers = listFiles("assets/wardrobe/png", ".png");
   const sheetLayers = listFiles("assets/wardrobe/gif_sheets", "_sheet.png");
-  assert.equal(pngLayers.length, 18, "Expected 18 wardrobe PNG layers");
-  assert.equal(sheetLayers.length, 18, "Expected 18 wardrobe sprite sheets");
+  assert.equal(pngLayers.length, 21, "Expected 21 wardrobe PNG layers");
+  assert.equal(sheetLayers.length, 21, "Expected 21 wardrobe sprite sheets");
 
   const precachedSet = new Set(harness.addedUrls);
   for (const item of [...expectedCore, ...pngLayers, ...sheetLayers]) {
@@ -283,13 +285,13 @@ test("sw.js precaches all core files, audio, icons, 18 PNGs, and 18 sprite sheet
     assert.ok(existsSync(diskPath), `Precached file does not exist: ${relPath}`);
   }
 
-  // Activate cleans old caches
-  harness.cachesStore.set("duck-pwa-v0", new Map());
+  // Activate cleans old caches including duck-pwa-v1
+  harness.cachesStore.set("duck-pwa-v1", new Map());
   harness.cachesStore.set("old-unrelated-cache", new Map());
   await harness.dispatchLifecycle("activate");
-  assert.ok(harness.deletedCaches.includes("duck-pwa-v0"));
+  assert.ok(harness.deletedCaches.includes("duck-pwa-v1"));
   assert.ok(harness.deletedCaches.includes("old-unrelated-cache"));
-  assert.ok(harness.cachesStore.has("duck-pwa-v1"));
+  assert.ok(harness.cachesStore.has("duck-pwa-v2"));
   assert.ok(harness.clientsClaimCalled, "sw.js should call self.clients.claim() on activate");
 });
 
@@ -340,7 +342,14 @@ test("app.css and app.js satisfy mobile safe-area, relative path, storage key, a
   assert.match(js, /from\s+["']\.\/wardrobe\.js["']/);
   assert.match(js, /duck_mobile_state_v1/);
   assert.doesNotMatch(js, /["']\/(?:assets|data|css|js|sw\.js)/);
-  assert.match(js, /\.setState\(\{\s*wardrobe\b[\s\S]*?\bmode\b[\s\S]*?\bisHappy\b[\s\S]*?\}\)/);
+  assert.match(js, /\.setState\(\{\s*wardrobe\b[\s\S]*?\bmode\b[\s\S]*?\bexpression\b[\s\S]*?\}\)/);
+  assert.match(js, /\.\/assets\/quack\.wav/);
+  assert.match(js, /\.\/assets\/pomodoro_start\.wav/);
+  assert.match(js, /tap_action/);
+
+  const html = readWww("index.html");
+  assert.match(html, /name="tap-action"\s+value="pet"/);
+  assert.match(html, /name="tap-action"\s+value="quack"/);
 });
 
 test("mobile UX fixes: inline SVG gradient stroke, 16px input font-size, and non-blocking toast", () => {

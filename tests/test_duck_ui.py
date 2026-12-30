@@ -8,6 +8,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -286,36 +287,127 @@ class DuckUITests(unittest.TestCase):
         finally:
             win.close()
 
-    def test_context_menu_appearance_and_skin_actions(self):
-        win = duck_main.DuckWindow()
+    def test_context_menu_simplified_and_left_click_feedback_menu(self):
+        win = duck_main.DuckWindow(settings_path=self._settings_path)
         try:
             menu = win.build_context_menu()
-            mode_menu = next(
-                (a.menu() for a in menu.actions() if a.menu() and a.text() == "外观风格"),
+            submenu_titles = [a.text() for a in menu.actions() if a.menu()]
+            action_titles = [a.text() for a in menu.actions()]
+
+            self.assertNotIn("外观风格", submenu_titles)
+            self.assertNotIn("切换装扮", submenu_titles)
+            self.assertIn("自由换装衣橱…", action_titles)
+            self.assertIn("AI 对话设置…", action_titles)
+
+            click_menu = next(
+                (a.menu() for a in menu.actions() if a.menu() and a.text() == "左键点击反馈"),
                 None,
             )
-            self.assertIsNotNone(mode_menu, "右键菜单缺少「外观风格」子菜单")
-            mode_actions = {a.text(): a for a in mode_menu.actions()}
-            self.assertIn("经典静态（PNG）", mode_actions)
-            self.assertIn("摇摆动图（GIF）", mode_actions)
-            self.assertTrue(mode_actions["经典静态（PNG）"].isChecked())
-            self.assertFalse(mode_actions["摇摆动图（GIF）"].isChecked())
+            self.assertIsNotNone(click_menu, "右键菜单缺少「左键点击反馈」子菜单")
+            click_actions = {a.text(): a for a in click_menu.actions()}
+            self.assertIn("摸头（冒爱心）", click_actions)
+            self.assertIn("叫一声（噶）", click_actions)
+            self.assertTrue(click_actions["摸头（冒爱心）"].isChecked())
+            self.assertFalse(click_actions["叫一声（噶）"].isChecked())
 
-            mode_actions["摇摆动图（GIF）"].trigger()
-            self.assertEqual(win.appearance_mode, "gif")
+            click_actions["叫一声（噶）"].trigger()
+            self.assertEqual(win.left_click_action, "quack")
+            self.assertEqual(load_settings(self._settings_path)["left_click_action"], "quack")
+        finally:
+            win.close()
 
-            skin_menu = next(
-                (a.menu() for a in menu.actions() if a.menu() and a.text() == "切换装扮"),
-                None,
+    def test_left_click_quack_mode_keeps_all_outfits_and_plays_quack_sfx(self):
+        win = duck_main.DuckWindow(settings_path=self._settings_path)
+        try:
+            custom = WardrobeState(
+                coat="black",
+                headwear="beanie",
+                facewear="sunglasses",
+                neckwear="scarf",
             )
-            self.assertIsNotNone(skin_menu)
-            crown_act = next(a for a in skin_menu.actions() if a.text() == "金色小皇冠")
-            crown_act.trigger()
-            self.assertEqual(win.skin, "crown")
+            win.set_wardrobe(custom)
+            win.set_left_click_action("quack")
+
+            expected_quack_png = duck_main.compose_layers(
+                [
+                    win.wardrobe_renderer.png_layers["coat_black_quack"],
+                    win.wardrobe_renderer.png_layers["neck_scarf"],
+                    win.wardrobe_renderer.png_layers["face_sunglasses"],
+                    win.wardrobe_renderer.png_layers["head_beanie"],
+                ],
+                size=duck_main.DUCK_SIZE,
+            )
+
+            with mock.patch.object(duck_main, "play_chime") as mock_play:
+                win.trigger_left_click()
+                mock_play.assert_called_once_with("quack.wav")
+
+            self.assertEqual(win.expression, "quack")
+            self.assertFalse(win.is_happy)
+            self.assertTrue(win.quack_timer.isActive())
+            self.assertEqual(_image_bytes(win.label.pixmap()), _image_bytes(expected_quack_png))
+            self.assertNotEqual(
+                _image_bytes(win.label.pixmap()),
+                _image_bytes(win.active_png_normal),
+            )
+
+            # GIF mode uses coat_black_quack + all current accessories too
+            win.set_appearance_mode("gif")
+            expected_quack_gif0 = duck_main.compose_layers(
+                [
+                    win.wardrobe_renderer.gif_layers["coat_black_quack"][0],
+                    win.wardrobe_renderer.gif_layers["neck_scarf"][0],
+                    win.wardrobe_renderer.gif_layers["face_sunglasses"][0],
+                    win.wardrobe_renderer.gif_layers["head_beanie"][0],
+                ],
+                size=duck_main.DUCK_SIZE,
+            )
+            self.assertEqual(_image_bytes(win.active_gif_quack[0]), _image_bytes(expected_quack_gif0))
+
+            win._end_quack()
+            self.assertEqual(win.expression, "normal")
             self.assertEqual(
                 win.label.pixmap().cacheKey(),
-                win.gif_frames["crown"][win.gif_frame_idx].cacheKey(),
+                win.active_gif_normal[win.gif_frame_idx].cacheKey(),
             )
+
+            # Sound muted -> still opens mouth, but silent
+            win.set_sound_enabled(False)
+            with mock.patch.object(duck_main, "play_chime") as mock_play:
+                win.trigger_left_click()
+                mock_play.assert_not_called()
+            self.assertEqual(win.expression, "quack")
+
+            # Switching back to pet mode triggers happy and stops quack timer
+            win.set_left_click_action("pet")
+            win.set_sound_enabled(True)
+            with mock.patch.object(duck_main, "play_chime") as mock_play:
+                win.trigger_left_click()
+                mock_play.assert_not_called()
+            self.assertTrue(win.is_happy)
+            self.assertEqual(win.expression, "happy")
+            self.assertFalse(win.quack_timer.isActive())
+        finally:
+            win.close()
+
+    def test_pomodoro_start_and_done_sfx_and_mute_respect(self):
+        win = duck_main.DuckWindow(settings_path=self._settings_path)
+        try:
+            with mock.patch.object(duck_main, "play_chime") as mock_play:
+                win.toggle_pomodoro()  # Start
+                mock_play.assert_called_once_with("pomodoro_start.wav")
+
+                mock_play.reset_mock()
+                win.toggle_pomodoro()  # Cancel -> silent
+                mock_play.assert_not_called()
+
+                win.set_sound_enabled(False)
+                win.toggle_pomodoro()  # Start while muted -> silent
+                mock_play.assert_not_called()
+
+                win.set_sound_enabled(True)
+                win.on_pomodoro_done()
+                mock_play.assert_called_once_with("chime_done.wav")
         finally:
             win.close()
 
@@ -457,11 +549,8 @@ class DuckUITests(unittest.TestCase):
         try:
             menu = win.build_context_menu()
             actions = menu.actions()
-            skin_idx = next(
-                i for i, a in enumerate(actions) if a.menu() and a.text() == "切换装扮"
-            )
-            self.assertEqual(actions[skin_idx + 1].text(), "自由换装衣橱…")
-            actions[skin_idx + 1].trigger()
+            wardrobe_act = next(a for a in actions if a.text() == "自由换装衣橱…")
+            wardrobe_act.trigger()
 
             dlg = win.wardrobe_win
             self.assertIsNotNone(dlg)
@@ -487,13 +576,6 @@ class DuckUITests(unittest.TestCase):
             self._find_button(dlg, "摇摆动图 GIF").click()
             self.assertEqual(win.appearance_mode, "gif")
             self.assertTrue(dlg.preview_timer.isActive())
-
-            # Context menu preset checkmarks stay clear for custom combinations
-            menu_after = win.build_context_menu()
-            skin_menu = next(
-                a.menu() for a in menu_after.actions() if a.menu() and a.text() == "切换装扮"
-            )
-            self.assertFalse(any(a.isChecked() for a in skin_menu.actions()))
 
             self._find_button(dlg, "随机搭配").click()
             self.assertIn(win.wardrobe.coat, COATS)
@@ -547,6 +629,7 @@ class DuckUITests(unittest.TestCase):
             win1.set_interval(900)
             win1.set_dnd(True)
             win1.set_sound_enabled(False)
+            win1.set_left_click_action("quack")
         finally:
             win1.close()
 
@@ -556,6 +639,7 @@ class DuckUITests(unittest.TestCase):
         self.assertEqual(saved_raw["interval"], 900)
         self.assertTrue(saved_raw["dnd"])
         self.assertFalse(saved_raw["sound_enabled"])
+        self.assertEqual(saved_raw["left_click_action"], "quack")
         self.assertEqual(saved_raw["ai"], seeded["ai"])
 
         win2 = duck_main.DuckWindow(settings_path=self._settings_path)
@@ -567,6 +651,7 @@ class DuckUITests(unittest.TestCase):
             self.assertEqual(win2.interval, 900)
             self.assertTrue(win2.dnd)
             self.assertFalse(win2.sound_enabled)
+            self.assertEqual(win2.left_click_action, "quack")
             self.assertEqual(win2.ai_config.to_dict(), seeded["ai"])
             self.assertEqual(
                 win2.label.pixmap().cacheKey(),

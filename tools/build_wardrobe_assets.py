@@ -1,11 +1,13 @@
-"""Generate 18 layered PNG/GIF wardrobe assets, mobile sprite sheets, PWA icons, and QA sheet."""
+"""Generate 21 layered PNG/GIF wardrobe assets, mobile sprite sheets, PWA icons, SFX, and QA sheet."""
 import math
 import shutil
+import wave
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageSequence
+from scipy import signal
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CODE_ASSETS = REPO_ROOT / "code" / "assets"
@@ -935,6 +937,118 @@ def finish_png_layer(img: Image.Image) -> Image.Image:
     return Image.fromarray(arr, "RGBA")
 
 
+def make_quack_duck_png(base_img: Image.Image, coat: str) -> Image.Image:
+    """Create open-mouth 'GA!' static 256x256 PNG coat preserving exact duck style & palette."""
+    main_col, shade_col, beak_top, beak_bot = COAT_PALETTES[coat]
+    arr = np.array(base_img.convert("RGBA"))
+    h, w, _ = arr.shape
+    yy, xx = np.mgrid[:h, :w]
+
+    # 1. Remove original closed beak cleanly:
+    # Detect beak pixels + surrounding dark beak outline left of the cheek hinge (x <= 102, y in 92..143)
+    # Restore pixels inside the circular head dome to main_col, and pixels outside the head dome to transparent.
+    # On duck_classic.png (256x256), the head circle is centered near (111, 93) with radius ~56.5px
+    # and the body contour below starts around (112, 166), radius ~65px.
+    head_dist = np.hypot((xx - 111.5) / 57.5, (yy - 93.0) / 56.0)
+    body_dist = np.hypot((xx - 114.0) / 64.5, (yy - 167.0) / 57.0)
+
+    # Identify closed beak interior (orange/amber) and its thick dark outline in beak box
+    r = arr[:, :, 0].astype(np.int32)
+    g = arr[:, :, 1].astype(np.int32)
+    b = arr[:, :, 2].astype(np.int32)
+    a = arr[:, :, 3]
+    in_beak_box = (xx >= 18) & (xx <= 103) & (yy >= 92) & (yy <= 143)
+    beak_fill = in_beak_box & (a > 60) & (r > 165) & (g > 60) & (g < 185) & (b < 105)
+    # Dilate beak fill to capture the thick black border of the closed beak
+    beak_region = cv2.dilate(beak_fill.astype(np.uint8), np.ones((15, 15), np.uint8), iterations=1).astype(bool)
+    beak_region &= (xx <= 104) & (yy >= 91) & (yy <= 144)
+
+    # Protect left eye (centered around x=66, y=89, rx=9, ry=12) and right eye (x=108, y=97)
+    near_left_eye = ((xx - 65.5) ** 2) / (10.5 ** 2) + ((yy - 89.5) ** 2) / (12.5 ** 2) <= 1.0
+    beak_region &= ~near_left_eye
+
+    # Clear exterior protrusion of old closed beak; refill interior cheek area with coat color
+    ext_clear = beak_region & (head_dist > 1.03) & (body_dist > 1.01)
+    arr[ext_clear] = (0, 0, 0, 0)
+
+    # Rebuild the crisp head left outline arc where old beak crossed it (0.93 <= head_dist <= 1.04)
+    head_arc = beak_region & (head_dist >= 0.92) & (head_dist <= 1.04) & (yy <= 136)
+    arr[head_arc] = (*COL_OUTLINE, 255)
+
+    # Refill interior head cheek area behind old beak with main coat color
+    int_fill = beak_region & (head_dist < 0.92)
+    arr[int_fill] = (*main_col, 255)
+
+    cleaned_base = Image.fromarray(arr, "RGBA")
+
+    # 2. Draw crisp 4x-supersampled wide-open quacking beak + tongue + comic 'GA!' burst arcs
+    overlay, d = make_png_canvas()
+    S = float(PNG_SS)
+    ow = 5.6 * S
+
+    # Mouth hinge sits at the natural corner (96, 117)
+    hx, hy = 96.0 * S, 117.0 * S
+
+    # Wide-open mouth interior cavity (deep crimson)
+    cavity_pts = [
+        (hx, hy - 1.5 * S),
+        (56.0 * S, 102.0 * S),
+        (36.0 * S, 104.0 * S),
+        (42.0 * S, 126.0 * S),
+        (55.0 * S, 138.0 * S),
+        (88.0 * S, 131.0 * S),
+        (hx, hy + 4.5 * S),
+    ]
+    d.polygon(cavity_pts, fill=(138, 28, 44, 255))
+
+    # Cute rosy-pink tongue nestled inside lower jaw
+    tongue_pts = quad_bezier((51.0 * S, 134.0 * S), (68.0 * S, 117.0 * S), (88.0 * S, 127.5 * S), 18)
+    tongue_pts += [(84.0 * S, 135.0 * S), (58.0 * S, 139.0 * S)]
+    d.polygon(tongue_pts, fill=(244, 114, 132, 255))
+    # Subtle tongue center crease
+    crease = quad_bezier((60.0 * S, 128.0 * S), (72.0 * S, 125.0 * S), (82.0 * S, 129.0 * S), 10)
+    stroke_polyline(d, crease, 2.2 * S, (186, 62, 82, 255))
+    stroke_closed_poly(d, cavity_pts, ow * 0.72)
+
+    # Upper bill (hinged UP ~14° clockwise, plump rubber-duck silhouette)
+    upper_top = quad_bezier((98.0 * S, 113.0 * S), (66.0 * S, 86.0 * S), (24.0 * S, 92.0 * S), 22)
+    upper_tip = quad_bezier((24.0 * S, 92.0 * S), (18.5 * S, 97.5 * S), (27.5 * S, 103.5 * S), 10)
+    upper_bot = quad_bezier((27.5 * S, 103.5 * S), (62.0 * S, 104.5 * S), (96.0 * S, 117.0 * S), 22)
+    upper_poly = upper_top + upper_tip[1:] + upper_bot[1:]
+    d.polygon(upper_poly, fill=(*beak_top, 255))
+    # Subtle warm highlight along top ridge of upper bill
+    hi_arc = quad_bezier((34.0 * S, 94.0 * S), (56.0 * S, 91.5 * S), (74.0 * S, 98.5 * S), 12)
+    stroke_polyline(d, hi_arc, 2.6 * S, (255, 198, 128, 180))
+    stroke_closed_poly(d, upper_poly, ow)
+    # Little curved nostril U-mark matching duck_classic.png
+    nostril = quad_bezier((62.0 * S, 99.0 * S), (66.0 * S, 103.5 * S), (71.0 * S, 98.0 * S), 10)
+    stroke_polyline(d, nostril, 3.0 * S, (*COL_OUTLINE, 255))
+
+    # Lower bill (hinged OPEN DOWNWARD, compact enough to stay clean above neck_scarf!)
+    lower_top = quad_bezier((96.0 * S, 118.5 * S), (69.0 * S, 130.0 * S), (42.0 * S, 129.0 * S), 18)
+    lower_tip = quad_bezier((42.0 * S, 129.0 * S), (35.0 * S, 134.0 * S), (43.0 * S, 140.5 * S), 10)
+    lower_bot = quad_bezier((43.0 * S, 140.5 * S), (70.0 * S, 147.0 * S), (98.5 * S, 127.0 * S), 20)
+    lower_poly = lower_top + lower_tip[1:] + lower_bot[1:]
+    d.polygon(lower_poly, fill=(*beak_bot, 255))
+    stroke_closed_poly(d, lower_poly, ow)
+
+    # Corner mouth cheek tuck dot
+    d.ellipse([93.5 * S, 114.5 * S, 100.5 * S, 121.5 * S], fill=(*COL_OUTLINE, 255))
+
+    # 3 punchy comic 'GA!' sound-burst strokes radiating left of open mouth (keeps >=6px margin!)
+    bursts = [
+        ((21.0 * S, 109.0 * S), (10.5 * S, 102.0 * S)),
+        ((19.5 * S, 119.5 * S), (7.5 * S, 119.5 * S)),
+        ((23.0 * S, 129.5 * S), (12.0 * S, 136.5 * S)),
+    ]
+    for p0, p1 in bursts:
+        stroke_polyline(d, [p0, p1], 6.4 * S, (*COL_OUTLINE, 255))
+        stroke_polyline(d, [p0, p1], 2.8 * S, (255, 196, 56, 255))
+
+    quack_overlay = finish_png_layer(overlay)
+    return Image.alpha_composite(cleaned_base, quack_overlay)
+
+
 def build_static_png_layers():
     OUT_PNG_DIR.mkdir(parents=True, exist_ok=True)
     MOBILE_PNG_DIR.mkdir(parents=True, exist_ok=True)
@@ -942,14 +1056,18 @@ def build_static_png_layers():
     classic = Image.open(CODE_ASSETS / "duck_classic.png").convert("RGBA")
     happy = Image.open(CODE_ASSETS / "duck_happy.png").convert("RGBA")
 
-    # 6 coats (yellow copies are byte-identical to duck_classic / duck_happy)
+    # 9 coats (normal, happy, quack x 3 coats; yellow normal/happy are byte-identical to masters)
     for coat in ("yellow", "white", "black"):
         if coat == "yellow":
             shutil.copy2(CODE_ASSETS / "duck_classic.png", OUT_PNG_DIR / "coat_yellow.png")
             shutil.copy2(CODE_ASSETS / "duck_happy.png", OUT_PNG_DIR / "coat_yellow_happy.png")
+            base_for_quack = classic
         else:
-            recolor_duck_png(classic, coat).save(OUT_PNG_DIR / f"coat_{coat}.png", "PNG")
+            recolored = recolor_duck_png(classic, coat)
+            recolored.save(OUT_PNG_DIR / f"coat_{coat}.png", "PNG")
             recolor_duck_png(happy, coat).save(OUT_PNG_DIR / f"coat_{coat}_happy.png", "PNG")
+            base_for_quack = recolored
+        make_quack_duck_png(base_for_quack, coat).save(OUT_PNG_DIR / f"coat_{coat}_quack.png", "PNG")
 
     S = float(PNG_SS)
     ow = 5.4 * S
@@ -1204,6 +1322,149 @@ def finish_gif_acc(img: Image.Image) -> Image.Image:
     return Image.fromarray(arr, "RGBA")
 
 
+def measure_skull_dome(rgb: np.ndarray, lm: dict):
+    """Measure exact top-of-head dome (cx, y_top, width) from raw 498x498 frame pixels."""
+    _, body_mask, beak_mask, _, _, outline_mask = segment_frame(rgb)
+    nx1, ny1, nx2, ny2, _ = lm["neck"]
+    head_fg = (body_mask | outline_mask | beak_mask).copy()
+    head_fg[int(min(ny1, ny2) - 10) :, :] = False
+    num, labels, stats, _ = cv2.connectedComponentsWithStats(head_fg.astype(np.uint8))
+    emx = 0.5 * (lm["le"][0] + lm["re"][0])
+    best_lbl, best_area = 0, 0
+    for lbl in range(1, num):
+        cx = stats[lbl, cv2.CC_STAT_LEFT] + stats[lbl, cv2.CC_STAT_WIDTH] / 2.0
+        if abs(cx - emx) < 95 and stats[lbl, cv2.CC_STAT_AREA] > best_area:
+            best_area = stats[lbl, cv2.CC_STAT_AREA]
+            best_lbl = lbl
+    skull = (labels == best_lbl) & (~beak_mask)
+    ys, _ = np.where(skull)
+    y_top = int(ys.min())
+    # Exact band corresponding to [skull_top + 10, skull_top + 28] in 300x300 coordinates (1.8x)
+    band = skull[y_top + 18 : y_top + 50, :]
+    _, bxs = np.where(band)
+    dome_l, dome_r = int(bxs.min()), int(bxs.max())
+    dome_cx = 0.5 * (dome_l + dome_r)
+    dome_w = dome_r - dome_l
+    return dome_cx, float(y_top), float(dome_w)
+
+
+def make_quack_coat_frame(
+    rgb: np.ndarray, base_canvas: Image.Image, coat: str, lm: dict, frame_idx: int
+) -> Image.Image:
+    """Create open-mouth 'GA!' 540x540 animated frame preserving head motion & perspective."""
+    main_col, _, beak_top, beak_bot = COAT_PALETTES[coat]
+    _, body_mask, beak_mask, _, _, outline_mask = segment_frame(rgb)
+    bys, bxs = np.where(beak_mask)
+    bx0, bx1, by0, by1 = int(bxs.min()), int(bxs.max()), int(bys.min()), int(bys.max())
+    bcx = 0.5 * (bx0 + bx1)
+    bcy = 0.5 * (by0 + by1)
+    bw = max(46.0, float(bx1 - bx0))
+    bh = max(24.0, float(by1 - by0))
+
+    # Erase closed beak interior cleanly while keeping head silhouette solid
+    arr = np.array(base_canvas)
+    beak_canvas = np.zeros((CANVAS, CANVAS), dtype=bool)
+    h_copy = min(rgb.shape[0], CANVAS - SHIFT_Y)
+    w_copy = min(rgb.shape[1], CANVAS - SHIFT_X)
+    beak_canvas[SHIFT_Y : SHIFT_Y + h_copy, SHIFT_X : SHIFT_X + w_copy] = beak_mask[:h_copy, :w_copy]
+    is_opaque = arr[:, :, 3] > 200
+    eroded = cv2.erode(is_opaque.astype(np.uint8), np.ones((15, 15), np.uint8), iterations=1).astype(bool)
+    beak_dil = cv2.dilate(beak_canvas.astype(np.uint8), np.ones((15, 15), np.uint8), iterations=1).astype(bool)
+    # Paint over old closed beak & its interior outline with coat color; keep outer head border safe
+    erase_mask = (beak_canvas | (beak_dil & eroded)) & is_opaque
+    arr[erase_mask, :3] = main_col
+    canvas = Image.fromarray(arr, "RGBA")
+
+    layer = Image.new("RGBA", (CANVAS * GIF_SS, CANVAS * GIF_SS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    S = float(GIF_SS)
+    ow = 8.4 * S
+
+    cx = (bcx + SHIFT_X) * S
+    cy = (bcy + SHIFT_Y) * S
+    deg = lm["crown"][2]
+    yaw = lm["sg"][5]
+
+    # Slightly exaggerate beak width & vertical gape for unmistakable comedic 'GA!' silhouette
+    hw = bw * 0.58 * S
+    gape = max(bh * 0.72, 22.0) * S
+    # Asymmetric extension toward the direction the duck faces (right when yaw>0, left when yaw<0)
+    tip_shift = yaw * 14.0 * S
+
+    # 1. Wide-open crimson mouth interior cavity
+    cavity_local = [
+        (cx - hw * 0.88 + tip_shift * 0.15, cy - gape * 0.10),
+        (cx + tip_shift * 0.55, cy - gape * 0.55),
+        (cx + hw * 0.88 + tip_shift * 0.85, cy - gape * 0.08),
+        (cx + hw * 0.70 + tip_shift * 0.60, cy + gape * 0.62),
+        (cx + tip_shift * 0.35, cy + gape * 0.82),
+        (cx - hw * 0.70 + tip_shift * 0.15, cy + gape * 0.58),
+    ]
+    cavity_pts = rot_pts(cavity_local, cx, cy, deg)
+    d.polygon(cavity_pts, fill=(138, 28, 44, 255))
+
+    # Rosy pink tongue nestled in lower half of open mouth
+    tongue_local = [
+        (cx - hw * 0.48 + tip_shift * 0.25, cy + gape * 0.48),
+        (cx - hw * 0.20 + tip_shift * 0.35, cy + gape * 0.16),
+        (cx + hw * 0.22 + tip_shift * 0.45, cy + gape * 0.16),
+        (cx + hw * 0.48 + tip_shift * 0.50, cy + gape * 0.48),
+        (cx + tip_shift * 0.38, cy + gape * 0.74),
+    ]
+    d.polygon(rot_pts(tongue_local, cx, cy, deg), fill=(244, 114, 132, 255))
+    stroke_closed_poly(d, cavity_pts, ow * 0.75)
+
+    # 2. Upper bill lifted high
+    up_p0 = (cx - hw * 0.98 + tip_shift * 0.10, cy - gape * 0.14)
+    up_p1 = (cx + tip_shift * 0.55, cy - gape * 1.12)
+    up_p2 = (cx + hw * 0.98 + tip_shift * 0.95, cy - gape * 0.12)
+    up_in1 = (cx + tip_shift * 0.50, cy - gape * 0.46)
+    upper_pts = rot_pts(
+        quad_bezier(up_p0, up_p1, up_p2, 16) + quad_bezier(up_p2, up_in1, up_p0, 14)[1:],
+        cx, cy, deg,
+    )
+    d.polygon(upper_pts, fill=(*beak_top, 255))
+    stroke_closed_poly(d, upper_pts, ow)
+
+    # 3. Lower bill dropped open downward
+    lo_p0 = (cx - hw * 0.84 + tip_shift * 0.12, cy + gape * 0.38)
+    lo_p1 = (cx + tip_shift * 0.38, cy + gape * 1.14)
+    lo_p2 = (cx + hw * 0.84 + tip_shift * 0.72, cy + gape * 0.40)
+    lo_in1 = (cx + tip_shift * 0.38, cy + gape * 0.68)
+    lower_pts = rot_pts(
+        quad_bezier(lo_p0, lo_p1, lo_p2, 16) + quad_bezier(lo_p2, lo_in1, lo_p0, 14)[1:],
+        cx, cy, deg,
+    )
+    d.polygon(lower_pts, fill=(*beak_bot, 255))
+    stroke_closed_poly(d, lower_pts, ow)
+
+    # 4. Crisp comic 'GA!' sound-burst dashes cleanly OUTSIDE the head silhouette & below glasses
+    pulse = 1.0 + 0.12 * math.sin(frame_idx * math.tau / 12.0)
+    side = 1.0 if yaw >= 0.0 else -1.0
+    # Find the actual horizontal outer edge of the head at beak height so bursts never cross glasses/cheek
+    by_mid = int(np.clip(round(bcy), 0, rgb.shape[0] - 1))
+    head_row_xs = np.where((body_mask | outline_mask | beak_mask)[max(0, by_mid - 10) : min(rgb.shape[0], by_mid + 11), :].any(axis=0))[0]
+    if len(head_row_xs):
+        edge_x = float(head_row_xs.max() + 10) if side > 0 else float(head_row_xs.min() - 10)
+        bx_start = (edge_x + SHIFT_X) * S
+    else:
+        bx_start = cx + side * (hw * 1.28) + tip_shift * 0.85
+    burst_cy = cy + 10.0 * S
+    for dy_rel, ang_off, length in ((-14.0, -22.0, 17.0), (2.0, 0.0, 21.0), (18.0, 22.0, 17.0)):
+        rad = math.radians(ang_off)
+        p0 = (bx_start, burst_cy + dy_rel * S)
+        p1 = (
+            bx_start + side * math.cos(rad) * length * pulse * S,
+            burst_cy + dy_rel * S + math.sin(rad) * length * pulse * S,
+        )
+        pts = rot_pts([p0, p1], bx_start, burst_cy, deg * 0.4)
+        stroke_polyline(d, pts, 9.0 * S, (*COL_OUTLINE, 255))
+        stroke_polyline(d, pts, 4.0 * S, (255, 196, 56, 255))
+
+    layer = finish_gif_acc(layer)
+    return Image.alpha_composite(canvas, layer)
+
+
 def build_animated_layers():
     OUT_GIF_DIR.mkdir(parents=True, exist_ok=True)
     MOBILE_SHEET_DIR.mkdir(parents=True, exist_ok=True)
@@ -1212,12 +1473,18 @@ def build_animated_layers():
     raw_frames = [np.array(fr.convert("RGB")) for fr in ImageSequence.Iterator(gif)]
     assert len(raw_frames) == 12, f"Expected 12 frames in {SRC_GIF}, got {len(raw_frames)}"
 
+    # Measure exact skull dome center & top edge on all 12 frames so headwear never slides
+    skull_domes = [measure_skull_dome(raw_frames[i], LANDMARKS[i]) for i in range(12)]
+
     layers = {}
     for coat in ("yellow", "white", "black"):
         base = [make_base_duck_frame(rgb, coat) for rgb in raw_frames]
         layers[f"coat_{coat}"] = base
         layers[f"coat_{coat}_happy"] = [
             make_happy_coat_frame(base[i], coat, LANDMARKS[i], i) for i in range(12)
+        ]
+        layers[f"coat_{coat}_quack"] = [
+            make_quack_coat_frame(raw_frames[i], base[i], coat, LANDMARKS[i], i) for i in range(12)
         ]
 
     S = float(GIF_SS)
@@ -1230,23 +1497,29 @@ def build_animated_layers():
         p1 = ((p0[0] + p2[0]) / 2.0, (p0[1] + p2[1]) / 2.0 + sag * S)
         return p0, p1, p2
 
-    # Headwear layers
+    # Headwear layers (beanie locked directly to exact per-frame skull dome top-center!)
     for key in ("head_crown", "head_beanie", "head_sprout", "head_halo"):
         frames = []
         for i, lm in enumerate(LANDMARKS):
             img, d = make_gif_acc_canvas()
             cx, cy, deg, sc = lm["crown"]
+            dome_cx, y_top, dome_w = skull_domes[i]
             cx_s = (cx + SHIFT_X) * S
             cy_s = (cy + SHIFT_Y) * S
             phase = i * math.tau / 12.0
             if key == "head_crown":
-                render_crown(d, cx_s, cy_s, deg, sc * S, 10.0 * sc * S)
+                render_crown(d, (dome_cx + SHIFT_X) * S, (y_top + 10.5 + SHIFT_Y) * S, deg * 0.80, sc * S, 10.0 * sc * S)
             elif key == "head_beanie":
-                render_beanie(d, cx_s, cy_s + 2 * S, deg, sc * 0.96 * S, ow * 0.96, pom_bob=math.sin(phase) * 3.0)
+                # Lock cuff center exactly onto upper skull dome centerline & constant depth from y_top
+                b_deg = deg * 0.58
+                b_sc = max(0.90, min(1.00, (dome_w / 116.0) * 0.94))
+                b_cx = (dome_cx + SHIFT_X) * S
+                b_cy = (y_top + 11.5 + SHIFT_Y) * S
+                render_beanie(d, b_cx, b_cy, b_deg, b_sc * S, ow * 0.94, pom_bob=math.sin(phase) * 1.2)
             elif key == "head_sprout":
-                render_sprout(d, cx_s, cy_s - 4 * S, deg, sc * 0.98 * S, ow * 0.85, sway=math.sin(phase) * 6.0)
+                render_sprout(d, (dome_cx + SHIFT_X) * S, (y_top + 6.5 + SHIFT_Y) * S, deg * 0.78, sc * 0.98 * S, ow * 0.85, sway=math.sin(phase) * 6.0)
             elif key == "head_halo":
-                render_halo(d, cx_s, cy_s - 2 * S, deg * 0.65, sc * 0.98 * S, ow * 0.78, bob=math.sin(phase) * 5.0)
+                render_halo(d, (dome_cx + SHIFT_X) * S, (y_top + 9.0 + SHIFT_Y) * S, deg * 0.55, sc * 0.98 * S, ow * 0.78, bob=math.sin(phase) * 5.0)
             frames.append(finish_gif_acc(img))
         layers[key] = frames
 
@@ -1304,6 +1577,124 @@ def build_animated_layers():
 # PWA icons & audio assets
 # ---------------------------------------------------------------------------
 
+def _write_mono_wav16(path: Path, samples: np.ndarray, sr: int = 44100):
+    pcm = np.int16(np.clip(samples, -0.9999, 0.9999) * 32767.0)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+
+def _smooth_step(x, edge0, edge1):
+    q = np.clip((x - edge0) / max(edge1 - edge0, 1e-6), 0.0, 1.0)
+    return q * q * (3.0 - 2.0 * q)
+
+
+def _time_varying_resonator(x: np.ndarray, freqs: np.ndarray, qs: np.ndarray, sr: int) -> np.ndarray:
+    """Two-pole time-varying formant resonator for realistic opening/closing duck bill sweep."""
+    y = np.zeros_like(x, dtype=np.float64)
+    y1 = 0.0
+    y2 = 0.0
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    for n in range(len(x)):
+        f = freqs[n]
+        q = qs[n]
+        bw = f / max(q, 0.5)
+        r = math.exp(-math.pi * bw / sr)
+        a1 = -2.0 * r * math.cos(two_pi_inv_sr * f)
+        a2 = r * r
+        g = (1.0 - r) * 1.35
+        yn = g * x[n] - a1 * y1 - a2 * y2
+        y[n] = yn
+        y2 = y1
+        y1 = yn
+    return y
+
+
+def build_sfx_assets():
+    """Synthesize blunt comical single 'GA!' quack.wav and crisp rising pomodoro_start.wav."""
+    sr = 44100
+    rng = np.random.default_rng(20261230)
+
+    # 1. quack.wav — single, short, deadpan, comical '噶!' (~0.195s total)
+    # Uses glottal pulse train + duck vocal rattle + time-varying nasal bill-opening formants!
+    dur_q = 0.195
+    n_q = int(round(sr * dur_q))
+    u = np.arange(n_q, dtype=np.float64) / sr
+    # Comical flat-drop mallard/rubber-duck pitch: pops quickly to ~345Hz, drops blunt to ~230Hz
+    f0 = (
+        285.0
+        + 68.0 * _smooth_step(u, 0.002, 0.022)
+        - 125.0 * _smooth_step(u, 0.032, 0.155)
+    )
+    phase = np.cumsum(2.0 * math.pi * f0 / sr)
+    # Reedy, brassy duck glottal pulse (sharp harmonic-rich waveform + raspy duck rattle)
+    saw = signal.sawtooth(phase, 0.08)
+    rattle = 1.0 + 0.24 * np.sin(2.0 * math.pi * 58.0 * u)
+    breath = signal.sosfilt(
+        signal.butter(2, [700, 3400], btype="bandpass", fs=sr, output="sos"),
+        rng.normal(size=n_q),
+    )
+    glottal = (saw * rattle + 0.18 * breath)
+    # Time-varying nasal 'G-AA-k' bill-opening formant sweep:
+    # Opening fast (0..38ms) -> wide 'A' -> closing blunt (45..160ms)
+    open_curve = _smooth_step(u, 0.003, 0.034) * (1.0 - 0.62 * _smooth_step(u, 0.055, 0.160))
+    f1_track = 620.0 + 460.0 * open_curve      # 620 -> 1080 -> 795 Hz (open nasal 'a')
+    f2_track = 1320.0 + 980.0 * open_curve     # 1320 -> 2300 -> 1690 Hz (unmistakable duck honk!)
+    f3_track = 2450.0 + 650.0 * open_curve     # 2450 -> 3100 -> 2700 Hz (reedy bill bite)
+    r1 = _time_varying_resonator(glottal, f1_track, np.full(n_q, 4.2), sr)
+    r2 = _time_varying_resonator(glottal, f2_track, np.full(n_q, 5.5), sr)
+    r3 = _time_varying_resonator(glottal, f3_track, np.full(n_q, 6.0), sr)
+
+    # Short crisp 'G-' plosive transient in first 14ms
+    snap = signal.sosfilt(
+        signal.butter(2, [900, 2900], btype="bandpass", fs=sr, output="sos"),
+        rng.normal(size=n_q),
+    ) * _smooth_step(u, 0.0, 0.0025) * np.exp(-u / 0.008)
+
+    # Punchy blunt envelope: rapid 8ms attack, solid deadpan body, abrupt dry cutoff at ~165ms
+    env_q = _smooth_step(u, 0.002, 0.010) * (1.0 - _smooth_step(u, 0.138, 0.172))
+    quack = (0.95 * r1 + 1.25 * r2 + 0.45 * r3) * env_q + 0.28 * snap
+    # Gentle warm saturation for deadpan comedic punch, normalized to -7.0 dBFS peak
+    quack = np.tanh(1.5 * quack / max(1e-6, np.max(np.abs(quack))))
+    quack = quack / max(1e-6, np.max(np.abs(quack))) * (10.0 ** (-7.0 / 20.0))
+    _write_mono_wav16(CODE_ASSETS / "quack.wav", quack, sr)
+
+    # 2. pomodoro_start.wav — crisp rising two-note focus-start bell (E5 -> A5, ~0.48s)
+    dur_p = 0.48
+    n_p = int(round(sr * dur_p))
+    tp = np.arange(n_p, dtype=np.float64) / sr
+    pomo = np.zeros(n_p, dtype=np.float64)
+
+    def _add_bell(start_s: float, freq: float, amp: float, decay: float):
+        s0 = int(round(start_s * sr))
+        if s0 >= n_p:
+            return
+        ut = np.arange(n_p - s0, dtype=np.float64) / sr
+        tone = (
+            1.00 * np.sin(2.0 * math.pi * freq * ut) * np.exp(-ut / decay)
+            + 0.34 * np.sin(2.0 * math.pi * (freq * 2.0) * ut) * np.exp(-ut / (decay * 0.48))
+            + 0.12 * np.sin(2.0 * math.pi * (freq * 3.01) * ut) * np.exp(-ut / (decay * 0.25))
+        )
+        tone *= _smooth_step(ut, 0.0, 0.005)
+        pomo[s0:] += amp * tone
+
+    # Soft wooden timer click at t=0 + bright ascending fifth-like fourth (E5 -> A5)
+    tick_n = signal.sosfilt(
+        signal.butter(2, [1400, 4200], btype="bandpass", fs=sr, output="sos"),
+        rng.normal(size=n_p),
+    )
+    pomo += 0.18 * tick_n * _smooth_step(tp, 0.0, 0.0015) * np.exp(-tp / 0.008)
+    _add_bell(0.015, 659.25, 0.72, 0.14)  # E5
+    _add_bell(0.115, 880.00, 0.92, 0.21)  # A5
+    # Clean fade-out last 25ms
+    pomo *= 1.0 - _smooth_step(tp, dur_p - 0.025, dur_p)
+    pomo = pomo / max(1e-6, np.max(np.abs(pomo))) * (10.0 ** (-10.5 / 20.0))
+    _write_mono_wav16(CODE_ASSETS / "pomodoro_start.wav", pomo, sr)
+    print("Saved SFX: quack.wav, pomodoro_start.wav")
+
+
 def build_pwa_icons_and_audio():
     MOBILE_ASSETS.mkdir(parents=True, exist_ok=True)
     classic = Image.open(CODE_ASSETS / "duck_classic.png").convert("RGBA")
@@ -1331,7 +1722,8 @@ def build_pwa_icons_and_audio():
         out.save(out_path, "PNG")
         print(f"Saved {out_path.name} ({out_path.stat().st_size:,}B)")
 
-    for wav in ("chime.wav", "chime_done.wav"):
+    build_sfx_assets()
+    for wav in ("chime.wav", "chime_done.wav", "quack.wav", "pomodoro_start.wav"):
         shutil.copy2(CODE_ASSETS / wav, MOBILE_ASSETS / wav)
 
 

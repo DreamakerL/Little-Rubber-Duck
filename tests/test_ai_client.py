@@ -221,6 +221,7 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(defaults["interval"], 1800)
         self.assertIs(defaults["dnd"], False)
         self.assertIs(defaults["sound_enabled"], True)
+        self.assertEqual(defaults["left_click_action"], "pet")
         self.assertEqual(defaults["ai"], ai_client.AIConfig().to_dict())
 
     def test_load_settings_missing_and_corrupt_and_non_dict_fallback(self):
@@ -248,6 +249,7 @@ class SettingsStoreTests(unittest.TestCase):
                         "interval": True,
                         "dnd": "false",
                         "sound_enabled": 0,
+                        "left_click_action": "bark",
                         "ai": {"enabled": "yes", "protocol": "xml", "temperature": 9.9, "timeout_sec": False},
                     }
                 ),
@@ -263,6 +265,7 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(loaded["interval"], 1800)
             self.assertIs(loaded["dnd"], False)
             self.assertIs(loaded["sound_enabled"], True)
+            self.assertEqual(loaded["left_click_action"], "pet")
             self.assertIs(loaded["ai"]["enabled"], False)
             self.assertEqual(loaded["ai"]["protocol"], "openai_chat")
             self.assertEqual(loaded["ai"]["temperature"], 1.5)
@@ -286,6 +289,7 @@ class SettingsStoreTests(unittest.TestCase):
             data["interval"] = 20
             data["dnd"] = True
             data["sound_enabled"] = False
+            data["left_click_action"] = "quack"
             data["ai"]["enabled"] = True
             data["ai"]["api_key"] = "sk-test-local"
 
@@ -301,6 +305,7 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(loaded["interval"], 20)
             self.assertIs(loaded["dnd"], True)
             self.assertIs(loaded["sound_enabled"], False)
+            self.assertEqual(loaded["left_click_action"], "quack")
             self.assertEqual(loaded["ai"]["api_key"], "sk-test-local")
 
 

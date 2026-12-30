@@ -2,31 +2,38 @@
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+.pytest_cache/
 
 # 虚拟环境
 .venv/
 venv/
 env/
 
-# PyInstaller 打包临时目录与成品（大体积 .exe 放 GitHub Releases，不要 git push 进代码仓库！）
+# PyInstaller / Android 打包临时目录与二进制成品（.exe / .apk 放 GitHub Releases，不入源码仓库）
 build/
 dist/
 release/
 *.spec
 *.exe
+*.apk
+*.aab
 
-# 编辑器个人配置与操作系统垃圾文件
+# 编辑器个人配置、系统垃圾与临时文件
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 desktop.ini
+*.tmp
+*.log
+*.bak
+*.swp
 
-# 运行时本地个人设置与个人学习笔记（不推到公开仓库）
+# 运行时本地个人设置、个人笔记与开发过程草稿（不推到公开仓库）
 settings.json
 GitHub零基础发布保姆级教程.md
-
-# SDD isolated worktrees and scratch
+docs/superpowers/
 .worktrees/
 .superpowers/
 

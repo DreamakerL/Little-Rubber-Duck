@@ -45,7 +45,7 @@ class TestMobileCapacitorConfig(unittest.TestCase):
         pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
 
         self.assertEqual(pkg.get("name"), "little-rubber-duck-mobile")
-        self.assertEqual(pkg.get("version"), "1.1.0")
+        self.assertEqual(pkg.get("version"), "2.0.0")
         self.assertIs(pkg.get("private"), True)
 
         deps = pkg.get("dependencies", {})
@@ -99,6 +99,9 @@ class TestGitignoreMobileRules(unittest.TestCase):
         for required in (
             "__pycache__/",
             "settings.json",
+            "*.exe",
+            "*.apk",
+            "docs/superpowers/",
             ".worktrees/",
             ".superpowers/",
             "mobile/node_modules/",
