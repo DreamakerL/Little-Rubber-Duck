@@ -25,3 +25,7 @@ desktop.ini
 # 运行时本地个人设置与个人学习笔记（不推到公开仓库）
 settings.json
 GitHub零基础发布保姆级教程.md
+
+# SDD isolated worktrees and scratch
+.worktrees/
+.superpowers/
