@@ -1,0 +1,14 @@
+{
+  "appId": "com.dreamakerl.littlerubberduck",
+  "appName": "桌面小黄鸭",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

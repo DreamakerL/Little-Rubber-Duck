@@ -1,0 +1,132 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/build-android-apk.yml"
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Install Capacitor & Generate Android Project
+        working-directory: mobile
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+
+          if ! python3 -c "import PIL" 2>/dev/null; then
+            if ! command -v convert >/dev/null 2>&1; then
+              python3 -m pip install --quiet --break-system-packages pillow
+            fi
+          fi
+
+          python3 - <<'PY'
+          import glob
+          import os
+          import re
+          import shutil
+          import subprocess
+
+          src_icon = "www/assets/icon-512.png"
+          targets = sorted(glob.glob("android/app/src/main/res/mipmap-*/ic_launcher*.png"))
+          density_sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          try:
+              from PIL import Image
+          except ImportError:
+              Image = None
+
+          if Image is not None:
+              with Image.open(src_icon) as base:
+                  base_rgba = base.convert("RGBA")
+                  for path in targets:
+                      with Image.open(path) as existing:
+                          size = existing.size
+                      resized = base_rgba.resize(size, Image.Resampling.LANCZOS)
+                      resized.save(path, format="PNG")
+          elif shutil.which("convert"):
+              for path in targets:
+                  parent = os.path.basename(os.path.dirname(path))
+                  px = density_sizes.get(parent, 192)
+                  if "foreground" in os.path.basename(path):
+                      px = int(px * 108 / 48)
+                  subprocess.run(
+                      ["convert", src_icon, "-resize", f"{px}x{px}", path],
+                      check=True,
+                  )
+          else:
+              raise RuntimeError("Neither Pillow nor ImageMagick convert is available")
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as fh:
+              manifest = fh.read()
+          if 'android:usesCleartextTraffic="true"' not in manifest:
+              manifest, count = re.subn(
+                  r"<application\b",
+                  '<application\n        android:usesCleartextTraffic="true"',
+                  manifest,
+                  count=1,
+              )
+              if count != 1:
+                  raise RuntimeError("Failed to inject usesCleartextTraffic into AndroidManifest.xml")
+              with open(manifest_path, "w", encoding="utf-8") as fh:
+                  fh.write(manifest)
+          PY
+
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare Artifact
+        run: |
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk LittleRubberDuck-Android.apk
+          ls -lh LittleRubberDuck-Android.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LittleRubberDuck-Android-APK
+          path: LittleRubberDuck-Android.apk
+          retention-days: 90
+
+      - name: Attach APK to GitHub Release (on version tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes
+          fi
+          gh release upload "${GITHUB_REF_NAME}" LittleRubberDuck-Android.apk --clobber

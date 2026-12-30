@@ -29,3 +29,7 @@ GitHub零基础发布保姆级教程.md
 # SDD isolated worktrees and scratch
 .worktrees/
 .superpowers/
+
+# Mobile Capacitor build artifacts (generated on CI / local Android build)
+mobile/node_modules/
+mobile/android/
