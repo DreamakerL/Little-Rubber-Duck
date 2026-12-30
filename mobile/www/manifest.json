@@ -1,0 +1,26 @@
+{
+  "name": "桌面小黄鸭 · Desktop Rubber Duck",
+  "short_name": "桌面小黄鸭",
+  "description": "温暖可爱的跨平台陪伴小黄鸭：自由衣橱混搭、25 分钟番茄钟、离线语料、5 步调试台与多协议 AI 对话。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FFFDF7",
+  "theme_color": "#FFFDF7",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

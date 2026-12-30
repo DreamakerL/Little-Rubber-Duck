@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FFFDF7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="桌面小黄鸭">
+  <meta name="description" content="温暖可爱的跨平台陪伴小黄鸭：自由衣橱、25 分钟番茄钟、321 条离线语料、5 步调试台与多协议 AI 对话。">
+  <title>桌面小黄鸭 · Desktop Rubber Duck</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <div id="confetti-layer" class="confetti-layer" aria-hidden="true"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <main class="app-main">
+      <!-- Tab 1: Home / Companion -->
+      <section id="tab-home" class="tab-panel is-active" data-tab="home" aria-label="陪伴主页">
+        <header class="top-bar">
+          <div class="brand-group">
+            <h1 class="brand-title">桌面小黄鸭</h1>
+            <button type="button" id="mode-badge" class="mode-badge" title="点击前往 AI 设置">
+              <span class="mode-dot" aria-hidden="true"></span>
+              <span class="mode-badge-text">离线语料 · 配AI</span>
+            </button>
+          </div>
+          <div class="top-actions">
+            <button type="button" id="btn-toggle-mode" class="pill-icon-btn" aria-label="切换静态 PNG 或摇摆 GIF">
+              <span class="pill-icon-dot" aria-hidden="true"></span>
+              <span id="toggle-mode-label">静态 PNG</span>
+            </button>
+            <button type="button" id="btn-toggle-sound" class="icon-btn" aria-label="切换提示音效" aria-pressed="true" title="提示音效">
+              🔔
+            </button>
+          </div>
+        </header>
+
+        <section class="stage-card" aria-label="小黄鸭互动舞台">
+          <div class="bubble-slot">
+            <div id="duck-bubble" class="duck-bubble" role="status" aria-live="polite" data-clickable="false">
+              <div id="duck-bubble-content" class="duck-bubble-content">
+                <span id="duck-bubble-text">咕嘎~ 今天也陪在你身边，随时可以摸摸我或找我聊天！</span>
+              </div>
+              <button type="button" id="btn-dismiss-bubble" class="bubble-close" aria-label="收起气泡">×</button>
+            </div>
+          </div>
+
+          <div class="duck-stage">
+            <div class="duck-glow" aria-hidden="true"></div>
+            <div id="hearts-layer" class="hearts-layer" aria-hidden="true"></div>
+            <canvas
+              id="duck-canvas"
+              class="duck-canvas"
+              width="220"
+              height="220"
+              role="button"
+              tabindex="0"
+              aria-label="摸摸小黄鸭"
+            ></canvas>
+          </div>
+
+          <div class="quick-actions">
+            <button type="button" id="btn-pet" class="action-chip action-chip-warm">摸摸头 ❤️</button>
+            <button type="button" id="btn-quick-chat" class="action-chip action-chip-mint">立刻聊生活 💬</button>
+            <button type="button" id="btn-random-outfit" class="action-chip action-chip-violet">随机穿搭 🎲</button>
+          </div>
+        </section>
+
+        <section class="card wardrobe-card" aria-label="快速衣橱">
+          <div class="card-head">
+            <div class="card-title-group">
+              <h2 class="card-title">今日穿搭</h2>
+              <span id="outfit-label" class="soft-tag">经典</span>
+            </div>
+            <button
+              type="button"
+              id="btn-toggle-wardrobe"
+              class="wardrobe-toggle-btn"
+              aria-expanded="false"
+              aria-controls="wardrobe-drawer"
+            >
+              <span>自由衣橱 · 375 种混搭</span>
+              <span class="chevron" aria-hidden="true">▾</span>
+            </button>
+          </div>
+
+          <div id="preset-pills" class="preset-pills" role="group" aria-label="经典套装"></div>
+
+          <div id="wardrobe-drawer" class="wardrobe-drawer" hidden>
+            <div id="wardrobe-layers" class="wardrobe-layers"></div>
+          </div>
+        </section>
+
+        <section class="card pomodoro-card" aria-label="25 分钟番茄钟">
+          <div class="pomo-ring-wrap">
+            <svg class="pomo-ring" viewBox="0 0 96 96" aria-hidden="true">
+              <defs>
+                <linearGradient id="pomo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#499C8C"></stop>
+                  <stop offset="100%" stop-color="#695986"></stop>
+                </linearGradient>
+              </defs>
+              <circle class="pomo-ring-track" cx="48" cy="48" r="40"></circle>
+              <circle id="pomo-ring-progress" class="pomo-ring-progress" cx="48" cy="48" r="40"></circle>
+            </svg>
+            <span id="pomo-time" class="pomo-time">25:00</span>
+          </div>
+
+          <div class="pomo-body">
+            <h2 class="card-title">25 分钟番茄钟</h2>
+            <p id="pomo-status" class="pomo-status">45 分钟护眼休息提醒已开启</p>
+            <button type="button" id="btn-pomo-toggle" class="btn btn-primary btn-sm">开启 25 分钟番茄钟</button>
+          </div>
+        </section>
+      </section>
+
+      <!-- Tab 2: Chat & 5-Step Debug Workbench -->
+      <section id="tab-chat" class="tab-panel tab-panel-chat" data-tab="chat" aria-label="对话与调试台" hidden>
+        <header class="chat-header">
+          <div class="chat-header-row">
+            <div class="segmented" role="tablist" aria-label="对话模式">
+              <button type="button" id="seg-chat" class="seg-btn is-active" role="tab" aria-selected="true" data-mode="chat">
+                聊聊生活
+              </button>
+              <button type="button" id="seg-debug" class="seg-btn" role="tab" aria-selected="false" data-mode="debug">
+                5 步调试台
+              </button>
+            </div>
+            <button type="button" id="btn-clear-chat" class="ghost-btn">清空记录</button>
+          </div>
+
+          <div class="chat-subbar">
+            <button type="button" id="chat-mode-badge" class="mode-badge mode-badge-sm" title="点击前往 AI 设置">
+              <span class="mode-dot" aria-hidden="true"></span>
+              <span class="mode-badge-text">离线语料</span>
+            </button>
+            <span id="chat-mode-hint" class="chat-mode-hint">内置 321 条离线语料陪伴中</span>
+          </div>
+
+          <div id="debug-actions" class="debug-actions" hidden>
+            <button type="button" id="btn-aha" class="btn btn-aha">我顿悟啦！🎉</button>
+            <button type="button" id="btn-reset-debug" class="btn btn-soft">换个问题 🔄</button>
+          </div>
+        </header>
+
+        <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+
+        <form id="chat-form" class="chat-composer" autocomplete="off">
+          <input
+            id="chat-input"
+            class="chat-input"
+            type="text"
+            enterkeyhint="send"
+            placeholder="随便说说今天发生的事…"
+            aria-label="输入消息"
+          >
+          <button type="submit" id="btn-send" class="btn btn-send">发送</button>
+        </form>
+      </section>
+
+      <!-- Tab 3: Settings & AI Config -->
+      <section id="tab-settings" class="tab-panel" data-tab="settings" aria-label="设置" hidden>
+        <header class="settings-header">
+          <h1 class="brand-title">设置</h1>
+          <p class="settings-subtitle">自定义小黄鸭形象、提醒节奏与 AI 在线对话</p>
+        </header>
+
+        <section id="ai-settings-card" class="card settings-card" aria-label="AI 在线对话配置">
+          <div class="switch-row">
+            <div class="switch-copy">
+              <h2 class="card-title">启用 AI 在线对话</h2>
+              <p class="field-hint">关闭或未填 API Key 时，默认使用内置 321 条离线语料与 5 步调试法</p>
+            </div>
+            <label class="switch" aria-label="启用 AI 在线对话">
+              <input type="checkbox" id="ai-enabled">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="ai-preset">服务商预设</label>
+              <select id="ai-preset"></select>
+            </div>
+
+            <div class="field">
+              <label for="ai-protocol">接口协议</label>
+              <select id="ai-protocol"></select>
+            </div>
+
+            <div class="field">
+              <label for="ai-base-url">接口地址（Base URL）</label>
+              <input id="ai-base-url" type="url" placeholder="https://api.deepseek.com/v1" spellcheck="false" autocomplete="off">
+            </div>
+
+            <div class="field">
+              <label for="ai-api-key">API Key</label>
+              <div class="input-with-btn">
+                <input id="ai-api-key" type="password" placeholder="粘贴你的 API Key（Ollama 可留空）" spellcheck="false" autocomplete="off">
+                <button type="button" id="btn-toggle-key" class="btn-inline">显示</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="ai-model">模型名称（Model）</label>
+              <input id="ai-model" type="text" placeholder="deepseek-chat" spellcheck="false" autocomplete="off">
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <label for="ai-system-prompt">自定义人设（System Prompt）</label>
+                <button type="button" id="btn-reset-prompt" class="link-btn">恢复默认人设</button>
+              </div>
+              <textarea id="ai-system-prompt" rows="3" placeholder="留空则使用默认小黄鸭温暖人设"></textarea>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" id="btn-test-ai" class="btn btn-soft">测试连接</button>
+            <button type="button" id="btn-save-ai" class="btn btn-primary">保存配置</button>
+          </div>
+
+          <div id="ai-status" class="ai-status" role="status" aria-live="polite" hidden></div>
+
+          <p class="privacy-note">🔒 API Key 仅保存在你的本机浏览器中，不会上传到任何第三方后端。</p>
+        </section>
+
+        <section class="card settings-card" aria-label="陪伴与提醒设置">
+          <h2 class="card-title">陪伴与提醒</h2>
+
+          <div class="field">
+            <span class="field-label">小黄鸭外观模式</span>
+            <div class="radio-pills" role="radiogroup" aria-label="外观模式">
+              <label class="radio-pill">
+                <input type="radio" name="duck-mode" value="png">
+                <span>经典静态 PNG</span>
+              </label>
+              <label class="radio-pill">
+                <input type="radio" name="duck-mode" value="gif">
+                <span>摇摆动图 GIF</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="setting-interval">日常提醒间隔</label>
+            <select id="setting-interval"></select>
+          </div>
+
+          <div class="switch-row compact">
+            <div class="switch-copy">
+              <span class="field-label">提示音效</span>
+              <span class="field-hint">番茄钟完成与顿悟庆祝时播放柔和提示音</span>
+            </div>
+            <label class="switch" aria-label="提示音效">
+              <input type="checkbox" id="setting-sound">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="switch-row compact">
+            <div class="switch-copy">
+              <span class="field-label">勿扰模式</span>
+              <span class="field-hint">开启后暂停主动弹出日常关怀气泡</span>
+            </div>
+            <label class="switch" aria-label="勿扰模式">
+              <input type="checkbox" id="setting-dnd">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="danger-zone">
+            <button type="button" id="btn-reset-all" class="btn btn-danger-outline">重置全部本地数据</button>
+          </div>
+        </section>
+
+        <section id="install-guide-card" class="card settings-card install-card" aria-label="添加到主屏幕指南">
+          <div class="install-head">
+            <img src="./assets/icon-192.png" alt="" class="install-icon" width="44" height="44">
+            <div>
+              <h2 class="card-title">添加到手机主屏幕</h2>
+              <p class="field-hint">秒开、全屏无地址栏、离线也能陪伴</p>
+            </div>
+          </div>
+
+          <div class="install-steps">
+            <div class="install-step">
+              <span class="install-os">iPhone (Safari)</span>
+              <span class="install-desc">点底部「分享」按钮 → 选择「添加到主屏幕」</span>
+            </div>
+            <div class="install-step">
+              <span class="install-os">安卓 (Chrome)</span>
+              <span class="install-desc">点右上角菜单「⋮」→ 选择「安装应用 / 添加到主屏幕」</span>
+            </div>
+          </div>
+
+          <button type="button" id="btn-install-pwa" class="btn btn-primary" hidden>一键安装到桌面</button>
+        </section>
+      </section>
+    </main>
+
+    <nav class="tab-bar" aria-label="主导航">
+      <button type="button" class="tab-btn is-active" data-target="home" aria-current="page">
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3.5c-4.2 0-7.5 3.1-7.5 7 0 2.3 1.2 4.3 3 5.6V19a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5v-2.9c1.8-1.3 3-3.3 3-5.6 0-3.9-3.3-7-7.5-7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path>
+          <path d="M9.5 10.5h.01M14.5 10.5h.01M9.5 14c1.3 1 3.7 1 5 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+        </svg>
+        <span class="tab-label">陪伴</span>
+      </button>
+
+      <button type="button" class="tab-btn" data-target="chat">
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6A2.5 2.5 0 0 1 16.5 15H11l-4 4v-4H7.5A2.5 2.5 0 0 1 5 12.5v-6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path>
+          <path d="M9 9.5h6M9 12h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>
+        </svg>
+        <span class="tab-label">对话</span>
+      </button>
+
+      <button type="button" class="tab-btn" data-target="settings">
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"></circle>
+          <path d="M19.4 13.5a7.8 7.8 0 0 0 0-3l1.6-1.2-1.8-3.1-1.9.7a7.8 7.8 0 0 0-2.6-1.5L14.3 3h-4.6l-.4 2.4a7.8 7.8 0 0 0-2.6 1.5l-1.9-.7-1.8 3.1L4.6 10.5a7.8 7.8 0 0 0 0 3l-1.6 1.2 1.8 3.1 1.9-.7a7.8 7.8 0 0 0 2.6 1.5l.4 2.4h4.6l.4-2.4a7.8 7.8 0 0 0 2.6-1.5l1.9.7 1.8-3.1-1.6-1.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path>
+        </svg>
+        <span class="tab-label">设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
