@@ -1,10 +1,11 @@
 """
- 5 个彼此独立、职责单一的窗口类：
-1. SpeechBubble   : 头顶无焦点悬浮气泡
-2. ChatDialog     : 独立普通聊天窗口
-3. DebugDialog    : 独立小黄鸭调试窗口
-4. WardrobeDialog : 自由换装衣橱窗口
-5. DuckWindow     : 透明置顶小黄鸭主窗
+ 6 个彼此独立、职责单一的窗口类：
+1. SpeechBubble     : 头顶无焦点悬浮气泡
+2. ChatDialog       : 独立普通聊天窗口
+3. DebugDialog      : 独立小黄鸭调试窗口
+4. WardrobeDialog   : 自由换装衣橱窗口
+5. AISettingsDialog : 多协议 AI 对话设置窗口
+6. DuckWindow       : 透明置顶小黄鸭主窗
 """
 
 import math
@@ -17,7 +18,7 @@ try:
 except ImportError:
     winsound = None
 
-from PySide6.QtCore import Qt, QTimer, Signal  
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 """
 Qt是核心常量命名空间，存放窗口标志、鼠标按键、图片缩放模式等常量，涉及属性访问和按位或(|)多开关叠加
 QTimer负责计时，单位是ms，涉及对象实例化、信号连接、一次性模式
@@ -33,8 +34,9 @@ QAction负责菜单中的可点击动作，例如皮肤按钮、开启勿扰等�
 QActionGroup负责单选互斥编组，例如五套皮肤只能选一套，选中一套自动取消旧皮肤的勾
 """
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QDialog, QHBoxLayout, QLabel, QLayout,
-    QLineEdit, QMenu, QPushButton, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout,
+    QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu, QPushButton, QTextEdit,
+    QVBoxLayout, QWidget,
 )
 """
 QApplication负责GUI总控，启动main函数事件循环
@@ -49,6 +51,15 @@ QPushButton负责创建可点击的按钮
 QMenu创建右键弹出的菜单
 """
 
+from ai_client import (
+    MAX_HISTORY_MESSAGES,
+    PROTOCOLS,
+    PROVIDER_PRESETS,
+    AIConfig,
+    AIError,
+    send_chat,
+    test_connection,
+)
 from duck_brain import INTERVALS, PET_RESPONSES, SKINS, DialogueEngine, LifeScheduler
 from settings_store import load_settings, save_settings
 from wardrobe import (
@@ -279,21 +290,340 @@ class SpeechBubble(QWidget):                                                    
             self.clicked.emit(self.current_text)                                    # 将上文的self.current_text字符串发送到clicked频道
 
 
+_ACTIVE_WORKERS = set()
+
+
+def _track_worker(worker: QThread, owner_list: list):
+    owner_list.append(worker)
+    _ACTIVE_WORKERS.add(worker)
+
+
+def _release_worker(worker: QThread, owner_list: list):
+    if worker in owner_list:
+        owner_list.remove(worker)
+    _ACTIVE_WORKERS.discard(worker)
+    try:
+        worker.wait(100)
+        worker.deleteLater()
+    except RuntimeError:
+        pass
+
+
+def _format_mode_badge(cfg):
+    if cfg is not None and cfg.is_ready():
+        model_name = cfg.model.strip()
+        if len(model_name) > 22:
+            model_name = model_name[:21] + "…"
+        return (
+            f"AI · {model_name}",
+            "QPushButton { background:#E6F7EE; border:1px solid #8CD1AF; border-radius:10px;"
+            "  padding:2px 8px; color:#1E6B47; font-size:12px; }"
+            "QPushButton:hover { background:#D6F0E3; }",
+        )
+    return (
+        "离线语料 · 配置AI",
+        "QPushButton { background:#F5F3EC; border:1px solid #D8D1C0; border-radius:10px;"
+        "  padding:2px 8px; color:#665D4C; font-size:12px; }"
+        "QPushButton:hover { background:#ECE7D8; }",
+    )
+
+
+class AIWorker(QThread):
+    """后台异步对话线程，避免网络请求阻塞小黄鸭动画、拖拽与番茄钟。"""
+
+    finished_reply = Signal(int, str, str)
+
+    def __init__(
+        self,
+        request_id: int,
+        cfg: AIConfig,
+        history: list[dict],
+        user_text: str,
+        mode: str = "chat",
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.request_id = request_id
+        self.cfg = cfg
+        self.history = history
+        self.user_text = user_text
+        self.mode = mode
+
+    def run(self):
+        try:
+            reply = send_chat(self.cfg, self.history, self.user_text, mode=self.mode)
+            self.finished_reply.emit(self.request_id, reply, "")
+        except AIError as exc:
+            self.finished_reply.emit(self.request_id, "", str(exc))
+        except Exception as exc:
+            self.finished_reply.emit(self.request_id, "", f"请求异常：{exc}")
+
+
+class AITestWorker(QThread):
+    """后台异步连接测试线程。"""
+
+    finished_test = Signal(bool, str)
+
+    def __init__(self, cfg: AIConfig, parent=None):
+        super().__init__(parent)
+        self.cfg = cfg
+
+    def run(self):
+        try:
+            reply = test_connection(self.cfg)
+            self.finished_test.emit(True, reply)
+        except AIError as exc:
+            self.finished_test.emit(False, str(exc))
+        except Exception as exc:
+            self.finished_test.emit(False, f"请求异常：{exc}")
+
+
+class AISettingsDialog(QDialog):
+    """多协议 AI 对话设置窗口：支持 4 种协议、预设快速填充与连通性测试。"""
+
+    def __init__(self, initial_config: AIConfig, on_save=None, parent=None):
+        super().__init__(parent)
+        self.on_save = on_save
+        self._base_config = initial_config
+        self._workers = []
+        self._active_test_worker = None
+
+        self.setWindowTitle("小黄鸭 AI 对话设置")
+        self.resize(500, 440)
+        self.setStyleSheet(
+            "QDialog { background:#FFFCF2; }"
+            "QLabel { color:#332A1E; }"
+            "QCheckBox { color:#332A1E; }"
+            "QLineEdit, QComboBox, QTextEdit { background:#FFFFFF; border:1px solid #E5D4A6;"
+            "  border-radius:6px; padding:4px 8px; color:#332A1E; }"
+            "QPushButton { background:#FFFFFF; border:1px solid #E5D4A6; border-radius:8px;"
+            "  padding:5px 12px; color:#332A1E; }"
+            "QPushButton:hover { background:#FFF5D6; border-color:#E8B943; }"
+            "QPushButton:disabled { background:#F4F1E8; color:#9C927E; }"
+        )
+
+        root = QVBoxLayout(self)
+        root.setSpacing(12)
+        root.setContentsMargins(18, 16, 18, 16)
+
+        self.enabled_check = QCheckBox(
+            "启用 AI 在线对话（关闭或未填 Key 时自动使用内置 321 条离线语料）"
+        )
+        root.addWidget(self.enabled_check)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.preset_combo = QComboBox()
+        for key, info in PROVIDER_PRESETS.items():
+            self.preset_combo.addItem(info["name"], key)
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+        form.addRow("服务商预设：", self.preset_combo)
+
+        self.protocol_combo = QComboBox()
+        for key, label in PROTOCOLS.items():
+            self.protocol_combo.addItem(label, key)
+        form.addRow("接口协议：", self.protocol_combo)
+
+        self.base_url_edit = QLineEdit()
+        self.base_url_edit.setPlaceholderText("例如 https://api.deepseek.com/v1")
+        form.addRow("接口地址：", self.base_url_edit)
+
+        key_row = QHBoxLayout()
+        key_row.setSpacing(6)
+        self.api_key_edit = QLineEdit()
+        self.api_key_edit.setEchoMode(QLineEdit.Password)
+        self.api_key_edit.setPlaceholderText("本地 Ollama 可留空，其余服务商请填写 API Key")
+        self.toggle_key_btn = QPushButton("显示")
+        self.toggle_key_btn.setFixedWidth(56)
+        self.toggle_key_btn.clicked.connect(self._toggle_api_key_visibility)
+        key_row.addWidget(self.api_key_edit, 1)
+        key_row.addWidget(self.toggle_key_btn)
+        form.addRow("API Key：", key_row)
+
+        self.model_edit = QLineEdit()
+        self.model_edit.setPlaceholderText("例如 deepseek-chat / gpt-4o-mini / gemini-2.5-flash")
+        form.addRow("模型名称：", self.model_edit)
+
+        prompt_col = QVBoxLayout()
+        prompt_col.setSpacing(6)
+        self.system_prompt_edit = QTextEdit()
+        self.system_prompt_edit.setFixedHeight(80)
+        self.system_prompt_edit.setPlaceholderText("留空则使用默认温柔治愈小黄鸭人设")
+        reset_prompt_row = QHBoxLayout()
+        reset_prompt_row.addStretch(1)
+        reset_prompt_btn = QPushButton("恢复默认人设")
+        reset_prompt_btn.clicked.connect(self.system_prompt_edit.clear)
+        reset_prompt_row.addWidget(reset_prompt_btn)
+        prompt_col.addWidget(self.system_prompt_edit)
+        prompt_col.addLayout(reset_prompt_row)
+        form.addRow("聊天人设：", prompt_col)
+
+        root.addLayout(form)
+
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        root.addWidget(self.status_label)
+
+        root.addStretch(1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self.test_btn = QPushButton("测试连接")
+        self.test_btn.clicked.connect(self.on_test_connection)
+        btn_row.addWidget(self.test_btn)
+        btn_row.addStretch(1)
+        cancel_btn = QPushButton("取消")
+        cancel_btn.clicked.connect(self.reject)
+        self.save_btn = QPushButton("保存")
+        self.save_btn.setStyleSheet(
+            "QPushButton { background:#FFE28A; border:1px solid #D49B1A;"
+            "  border-radius:8px; padding:5px 14px; color:#2B2112; font-weight:bold; }"
+            "QPushButton:hover { background:#FFD86B; }"
+        )
+        self.save_btn.clicked.connect(self.on_save_clicked)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(self.save_btn)
+        root.addLayout(btn_row)
+
+        self.sync_config(initial_config)
+
+    def sync_config(self, cfg: AIConfig):
+        self._cancel_pending_test()
+        self._base_config = cfg
+        self.enabled_check.setChecked(cfg.enabled)
+
+        self.preset_combo.blockSignals(True)
+        preset_idx = self.preset_combo.findData(cfg.provider_preset)
+        self.preset_combo.setCurrentIndex(preset_idx if preset_idx >= 0 else 0)
+        self.preset_combo.blockSignals(False)
+
+        proto_idx = self.protocol_combo.findData(cfg.protocol)
+        self.protocol_combo.setCurrentIndex(proto_idx if proto_idx >= 0 else 0)
+
+        self.base_url_edit.setText(cfg.base_url)
+        self.api_key_edit.setText(cfg.api_key)
+        self.api_key_edit.setEchoMode(QLineEdit.Password)
+        self.toggle_key_btn.setText("显示")
+        self.model_edit.setText(cfg.model)
+        self.system_prompt_edit.setPlainText(cfg.system_prompt)
+        self.status_label.setText("")
+
+    def _on_preset_changed(self):
+        preset_key = self.preset_combo.currentData()
+        if preset_key == "custom" or preset_key not in PROVIDER_PRESETS:
+            return
+        preset = PROVIDER_PRESETS[preset_key]
+        proto_idx = self.protocol_combo.findData(preset["protocol"])
+        if proto_idx >= 0:
+            self.protocol_combo.setCurrentIndex(proto_idx)
+        self.base_url_edit.setText(preset["base_url"])
+        self.model_edit.setText(preset["model"])
+
+    def _toggle_api_key_visibility(self):
+        if self.api_key_edit.echoMode() == QLineEdit.Password:
+            self.api_key_edit.setEchoMode(QLineEdit.Normal)
+            self.toggle_key_btn.setText("隐藏")
+        else:
+            self.api_key_edit.setEchoMode(QLineEdit.Password)
+            self.toggle_key_btn.setText("显示")
+
+    def build_config(self) -> AIConfig:
+        return AIConfig(
+            enabled=self.enabled_check.isChecked(),
+            provider_preset=self.preset_combo.currentData() or "custom",
+            protocol=self.protocol_combo.currentData() or "openai_chat",
+            base_url=self.base_url_edit.text().strip(),
+            api_key=self.api_key_edit.text().strip(),
+            model=self.model_edit.text().strip(),
+            system_prompt=self.system_prompt_edit.toPlainText().strip(),
+            temperature=self._base_config.temperature,
+            timeout_sec=self._base_config.timeout_sec,
+        )
+
+    def on_test_connection(self):
+        if self._active_test_worker is not None:
+            return
+        cfg = self.build_config()
+        self.test_btn.setEnabled(False)
+        self.test_btn.setText("测试中…")
+        self.status_label.setStyleSheet("color:#6B5B3E;")
+        self.status_label.setText("正在测试连接…")
+
+        worker = AITestWorker(cfg)
+        self._active_test_worker = worker
+        _track_worker(worker, self._workers)
+        worker.finished_test.connect(
+            lambda ok, msg, w=worker: self._on_test_finished(w, ok, msg)
+        )
+        worker.finished.connect(lambda w=worker: _release_worker(w, self._workers))
+        worker.start()
+
+    def _on_test_finished(self, worker: QThread, ok: bool, message: str):
+        if worker is not self._active_test_worker:
+            return
+        self._active_test_worker = None
+        self.test_btn.setEnabled(True)
+        self.test_btn.setText("测试连接")
+        if ok:
+            self.status_label.setStyleSheet("color:#2E7D32;")
+            self.status_label.setText(f"连接成功：{message}")
+        else:
+            self.status_label.setStyleSheet("color:#C94A38;")
+            self.status_label.setText(f"连接失败：{message}")
+
+    def _cancel_pending_test(self):
+        worker = self._active_test_worker
+        self._active_test_worker = None
+        if worker is not None:
+            try:
+                worker.finished_test.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+        self.test_btn.setEnabled(True)
+        self.test_btn.setText("测试连接")
+
+    def on_save_clicked(self):
+        cfg = self.build_config()
+        if self.on_save is not None:
+            self.on_save(cfg)
+        self.accept()
+
+    def done(self, result):
+        self._cancel_pending_test()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._cancel_pending_test()
+        super().closeEvent(event)
+
+
 class ChatDialog(QDialog):
     """独立普通聊天窗口：只管日常闲聊和生活陪伴。"""
 
-    def __init__(self, engine):
+    def __init__(self, engine, get_ai_config=None, on_open_ai_settings=None):
         super().__init__()
         self.engine = engine
+        self.get_ai_config = get_ai_config
+        self.on_open_ai_settings = on_open_ai_settings
+        self.history = []
+        self._request_seq = 0
+        self._pending_request_id = None
+        self._pending_user_text = ""
+        self._workers = []
+
         self.setWindowTitle("和鸭鸭聊聊生活")
-        self.resize(410, 440)                                                       # 先设定一个大小，但是支持用户更改
+        self.resize(460, 440)                                                       # 先设定一个大小，但是支持用户更改
 
         root = QVBoxLayout(self)                                                    # 与上一个class中的layout类似，初始化一个跟随self的垂直布局盒子
         top = QHBoxLayout()
         top.addWidget(QLabel("和鸭鸭聊聊今天的心情或日常："))
         top.addStretch(1)
+        self.mode_btn = QPushButton()
+        self.mode_btn.clicked.connect(self._open_ai_settings)
         clear_btn = QPushButton("清空记录")
         clear_btn.clicked.connect(self.clear_history)
+        top.addWidget(self.mode_btn)
         top.addWidget(clear_btn)
         root.addLayout(top)
 
@@ -305,18 +635,30 @@ class ChatDialog(QDialog):
         self.input = QLineEdit()                                                    # 初始化一个单行文本框作为输入框，由于后续还要读写和聚焦，故存为实例属性
         self.input.setPlaceholderText("说说今天的心情或琐事，按回车发送……")            # 输入框为空时的灰字提示
         self.input.returnPressed.connect(self.on_send)                              # returnPressed是QLineEdit自带的内置信号，按下回车时自动触发self.on_send
-        send_btn = QPushButton("发送")                                              # 创建带文字"发送"的QPushButton按钮实例，同样是局部变量
-        send_btn.clicked.connect(self.on_send)                                      # clicked是QPushButton自带的内置信号，被点击时同样触发self.on_send
-        
-        bottom.addWidget(self.input)    
-        bottom.addWidget(send_btn)  
+        self.send_btn = QPushButton("发送")                                         # 创建带文字"发送"的QPushButton按钮实例
+        self.send_btn.clicked.connect(self.on_send)                                 # clicked是QPushButton自带的内置信号，被点击时同样触发self.on_send
+
+        bottom.addWidget(self.input)
+        bottom.addWidget(self.send_btn)
         root.addLayout(bottom)                                                      # 将这两个控件塞入bottom盒子，再将bottom盒子作为子盒子塞入root
+        self.refresh_mode_badge()
         """
         注意区分addLayout和addWidget：塞入布局盒子用前者，塞入控件用后者
         """
 
+    def refresh_mode_badge(self):
+        cfg = self.get_ai_config() if self.get_ai_config else None
+        text, style = _format_mode_badge(cfg)
+        self.mode_btn.setText(text)
+        self.mode_btn.setStyleSheet(style)
+
+    def _open_ai_settings(self):
+        if self.on_open_ai_settings is not None:
+            self.on_open_ai_settings()
+
     def open_chat(self, opening_topic=None):
-        if opening_topic:               
+        self.refresh_mode_badge()
+        if opening_topic:
             self.box.append("小黄鸭：" + opening_topic + "\n")                               # 如果传了参数(点击气泡)触发方法→则在聊天记录框后添加“小黄鸭：···”
         elif not self.box.toPlainText():
             self.box.append("小黄鸭：咕嘎~ 想吐槽作业、聊聊日常，还是随便发发呆？我都在听！\n")   # 如果未传参数触发方法→且聊天记录框还是空白(用toPlainText取纯文本，not取反)，则“小黄鸭：···”
@@ -326,42 +668,119 @@ class ChatDialog(QDialog):
         self.input.setFocus()                                                       # 四个常用指令，显示、升起、激活、设置焦点到输入框
 
     def on_send(self):
-        text = self.input.text().strip()    
-        self.input.clear()      
+        if self._pending_request_id is not None:
+            return
+        text = self.input.text().strip()
+        self.input.clear()
         if not text:
             return
         self.box.append("我：" + text)
-        self.box.append("小黄鸭：" + self.engine.reply_chat(text) + "\n")            # 触发时：读取用户输入并清空输入框，若为空则直接return结束，不为空则追加对话并让引擎回复
+        cfg = self.get_ai_config() if self.get_ai_config else None
+        if cfg is None or not cfg.is_ready():
+            self.box.append("小黄鸭：" + self.engine.reply_chat(text) + "\n")        # 离线模式或未就绪时直接走内置语料，零网络请求
+            return
+        self._start_ai_request(cfg, text)
+
+    def _start_ai_request(self, cfg: AIConfig, user_text: str):
+        self._request_seq += 1
+        req_id = self._request_seq
+        self._pending_request_id = req_id
+        self._pending_user_text = user_text
+        self.send_btn.setEnabled(False)
+        self.send_btn.setText("思考中…")
+
+        worker = AIWorker(req_id, cfg, list(self.history), user_text, mode="chat")
+        _track_worker(worker, self._workers)
+        worker.finished_reply.connect(self._on_ai_reply)
+        worker.finished.connect(lambda w=worker: _release_worker(w, self._workers))
+        worker.start()
+
+    def _on_ai_reply(self, req_id: int, reply: str, error_msg: str):
+        if req_id != self._pending_request_id:
+            return
+        user_text = self._pending_user_text
+        self._pending_request_id = None
+        self._pending_user_text = ""
+        self.send_btn.setEnabled(True)
+        self.send_btn.setText("发送")
+        if error_msg:
+            self.box.append(f"（提示：{error_msg}，已自动切回离线语料回应~）")
+            fallback = self.engine.reply_chat(user_text)
+            self.box.append("小黄鸭：" + fallback + "\n")
+            return
+        self.box.append("小黄鸭：" + reply + "\n")
+        self.history.append({"role": "user", "content": user_text})
+        self.history.append({"role": "assistant", "content": reply})
+        self.history = self.history[-MAX_HISTORY_MESSAGES:]
+
+    def _cancel_pending_request(self, disconnect_workers=False):
+        self._request_seq += 1
+        self._pending_request_id = None
+        self._pending_user_text = ""
+        self.send_btn.setEnabled(True)
+        self.send_btn.setText("发送")
+        if disconnect_workers:
+            for worker in list(self._workers):
+                try:
+                    worker.finished_reply.disconnect(self._on_ai_reply)
+                except (RuntimeError, TypeError):
+                    pass
 
     def clear_history(self):
+        self._cancel_pending_request(disconnect_workers=True)
+        self.history.clear()
         self.box.clear()
         self.input.setFocus()                                                       # 手动清空聊天记录，并把焦点交回输入框方便继续输入
+
+    def done(self, result):
+        self._cancel_pending_request(disconnect_workers=True)
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._cancel_pending_request(disconnect_workers=True)
+        super().closeEvent(event)
+
 
 class DebugDialog(QDialog):
     """独立小黄鸭调试窗口：专注 5 步理清卡壳思路，可与聊天窗同时打开。"""
 
     aha_triggered = Signal()                                                        # 这里信号不需要传参数，因为只需要触发小黄鸭的换装，只需要存在信号即可
 
-    def __init__(self, engine):
+    def __init__(self, engine, get_ai_config=None, on_open_ai_settings=None):
         super().__init__()
         self.engine = engine
+        self.get_ai_config = get_ai_config
+        self.on_open_ai_settings = on_open_ai_settings
+        self.history = []
+        self._request_seq = 0
+        self._pending_request_id = None
+        self._pending_user_text = ""
+        self._workers = []
+
         self.setWindowTitle("小黄鸭调试台（5 步理思路）")
-        self.resize(430, 460)
+        self.resize(480, 470)
 
         root = QVBoxLayout(self)
-        top = QHBoxLayout()
-        top.addWidget(QLabel("把卡壳的问题一步步讲给小黄鸭听："))                      # 由于这个控件只是文字标题、静态装饰，不另起变量，现造现塞即可
-        top.addStretch(1)                                                           # 在上面的控件和下面的两个按钮之间设置弹簧，确保一个贴在最左，另外两个贴在最右
+        top_title = QHBoxLayout()
+        top_title.addWidget(QLabel("把卡壳的问题一步步讲给小黄鸭听："))                # 静态文字标题
+        top_title.addStretch(1)
+        self.mode_btn = QPushButton()
+        self.mode_btn.clicked.connect(self._open_ai_settings)
+        top_title.addWidget(self.mode_btn)
+        root.addLayout(top_title)
+
+        top_actions = QHBoxLayout()
+        top_actions.addStretch(1)
         aha_btn = QPushButton("我顿悟啦！")
         reset_btn = QPushButton("换个问题")
         clear_btn = QPushButton("清空记录")
         aha_btn.clicked.connect(self.on_aha)
         reset_btn.clicked.connect(self.on_reset)
         clear_btn.clicked.connect(self.clear_history)
-        top.addWidget(aha_btn)
-        top.addWidget(reset_btn)
-        top.addWidget(clear_btn)
-        root.addLayout(top)
+        top_actions.addWidget(aha_btn)
+        top_actions.addWidget(reset_btn)
+        top_actions.addWidget(clear_btn)
+        root.addLayout(top_actions)
 
         self.box = QTextEdit()
         self.box.setReadOnly(True)
@@ -371,13 +790,25 @@ class DebugDialog(QDialog):
         self.input = QLineEdit()
         self.input.setPlaceholderText("输入当前卡住的地方，按回车继续下一步……")
         self.input.returnPressed.connect(self.on_send)
-        send_btn = QPushButton("发送")
-        send_btn.clicked.connect(self.on_send)
+        self.send_btn = QPushButton("发送")
+        self.send_btn.clicked.connect(self.on_send)
         bottom.addWidget(self.input)
-        bottom.addWidget(send_btn)
+        bottom.addWidget(self.send_btn)
         root.addLayout(bottom)
+        self.refresh_mode_badge()
+
+    def refresh_mode_badge(self):
+        cfg = self.get_ai_config() if self.get_ai_config else None
+        text, style = _format_mode_badge(cfg)
+        self.mode_btn.setText(text)
+        self.mode_btn.setStyleSheet(style)
+
+    def _open_ai_settings(self):
+        if self.on_open_ai_settings is not None:
+            self.on_open_ai_settings()
 
     def open_debug(self):
+        self.refresh_mode_badge()
         if not self.box.toPlainText():
             self.box.append("小黄鸭：" + self.engine.start_debug() + "\n")
         self.show()
@@ -386,23 +817,88 @@ class DebugDialog(QDialog):
         self.input.setFocus()                                                       # 与上文open_chat的不同是调用.start_debug()，把第一步引导语DEBUG_STEPS[0]追加进文本框，且无需参数topic
 
     def on_send(self):
+        if self._pending_request_id is not None:
+            return
         text = self.input.text().strip()
         self.input.clear()
         if not text:
             return
         self.box.append("我：" + text)
-        self.box.append("小黄鸭：" + self.engine.reply_debug(text) + "\n")           # 只将调用的方法从chat换成debug
+        cfg = self.get_ai_config() if self.get_ai_config else None
+        if cfg is None or not cfg.is_ready():
+            self.box.append("小黄鸭：" + self.engine.reply_debug(text) + "\n")       # 只将调用的方法从chat换成debug
+            return
+        self._start_ai_request(cfg, text)
+
+    def _start_ai_request(self, cfg: AIConfig, user_text: str):
+        self._request_seq += 1
+        req_id = self._request_seq
+        self._pending_request_id = req_id
+        self._pending_user_text = user_text
+        self.send_btn.setEnabled(False)
+        self.send_btn.setText("思考中…")
+
+        worker = AIWorker(req_id, cfg, list(self.history), user_text, mode="debug")
+        _track_worker(worker, self._workers)
+        worker.finished_reply.connect(self._on_ai_reply)
+        worker.finished.connect(lambda w=worker: _release_worker(w, self._workers))
+        worker.start()
+
+    def _on_ai_reply(self, req_id: int, reply: str, error_msg: str):
+        if req_id != self._pending_request_id:
+            return
+        user_text = self._pending_user_text
+        self._pending_request_id = None
+        self._pending_user_text = ""
+        self.send_btn.setEnabled(True)
+        self.send_btn.setText("发送")
+        if error_msg:
+            self.box.append(f"（提示：{error_msg}，已自动切回离线语料回应~）")
+            fallback = self.engine.reply_debug(user_text)
+            self.box.append("小黄鸭：" + fallback + "\n")
+            return
+        self.box.append("小黄鸭：" + reply + "\n")
+        self.history.append({"role": "user", "content": user_text})
+        self.history.append({"role": "assistant", "content": reply})
+        self.history = self.history[-MAX_HISTORY_MESSAGES:]
+
+    def _cancel_pending_request(self, disconnect_workers=False):
+        self._request_seq += 1
+        self._pending_request_id = None
+        self._pending_user_text = ""
+        self.send_btn.setEnabled(True)
+        self.send_btn.setText("发送")
+        if disconnect_workers:
+            for worker in list(self._workers):
+                try:
+                    worker.finished_reply.disconnect(self._on_ai_reply)
+                except (RuntimeError, TypeError):
+                    pass
 
     def on_aha(self):
+        self._cancel_pending_request(disconnect_workers=True)
+        self.history.clear()
         self.box.append("小黄鸭：" + self.engine.celebrate_aha() + "\n")
         self.aha_triggered.emit()                                                   # 将庆祝返回值接入文本框，并发送庆祝信号，与下文小黄鸭换装联动
 
     def on_reset(self):
+        self._cancel_pending_request(disconnect_workers=True)
+        self.history.clear()
         self.box.append("小黄鸭：好呀，我们重新开始！\n" + self.engine.start_debug() + "\n")    # 重新开始，回到第一步
 
     def clear_history(self):
+        self._cancel_pending_request(disconnect_workers=True)
+        self.history.clear()
         self.box.clear()
         self.input.setFocus()                                                       # 手动清空调试消息记录（保留当前调试步骤，不打断思路）
+
+    def done(self, result):
+        self._cancel_pending_request(disconnect_workers=True)
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._cancel_pending_request(disconnect_workers=True)
+        super().closeEvent(event)
 
 
 class WardrobeDialog(QDialog):
@@ -649,7 +1145,7 @@ class DuckWindow(QWidget):
         self.interval = cfg["interval"]
         self.dnd = cfg["dnd"]
         self.sound_enabled = cfg["sound_enabled"]                                   # 是否开启轻柔提示音效（默认开启，右键可随时关闭）
-        self.ai_raw_config = dict(cfg["ai"])                                        # 保留配置中的 ai 字段，确保后续 Task 4 无缝衔接
+        self.ai_config = AIConfig.from_dict(cfg["ai"])                              # 加载多协议 AI 配置，默认关闭并安全使用离线语料
         self.engine = DialogueEngine()
         self.scheduler = LifeScheduler(rest_minutes=45)                             # 初始化实例属性：皮肤、主动对话间隔(秒)、勿扰(默认关)、对话引擎(创建对话类实例)、作息提醒间隔(创建日程类实例)
 
@@ -701,6 +1197,7 @@ class DuckWindow(QWidget):
         self.chat_win = None
         self.debug_win = None
         self.wardrobe_win = None
+        self.ai_win = None
     # Attention:connect只起关联作用，将一个方法(动作)和一个信号(signal)联系起来，区别在于Qt内置的signal达成时自动执行emit()，从而调用信号connect的方法
     
 
@@ -764,7 +1261,7 @@ class DuckWindow(QWidget):
                 "interval": self.interval,
                 "dnd": self.dnd,
                 "sound_enabled": self.sound_enabled,
-                "ai": dict(self.ai_raw_config),
+                "ai": self.ai_config.to_dict(),
             },
             self.settings_path,
         )
@@ -840,19 +1337,49 @@ class DuckWindow(QWidget):
         topic = self.scheduler.pick_topic(dnd=self.dnd, force=True)
         self.bubble.show_message(topic, self.frameGeometry(), clickable=True)       # (对应“立即聊点生活”)事实上这里是必定会有topic的，因为force=True .pick_topic必返回一个topic
     
+    def set_ai_config(self, cfg: AIConfig):
+        self.ai_config = cfg
+        self._save_settings()
+        if self.chat_win is not None:
+            self.chat_win.refresh_mode_badge()
+        if self.debug_win is not None:
+            self.debug_win.refresh_mode_badge()
+
     def open_chat_window(self, topic=None):
         if self.chat_win is None:
-            self.chat_win = ChatDialog(self.engine)
+            self.chat_win = ChatDialog(
+                self.engine,
+                get_ai_config=lambda: self.ai_config,
+                on_open_ai_settings=self.open_ai_settings_dialog,
+            )
+        self.chat_win.refresh_mode_badge()
         self.chat_win.open_chat(topic)
         return self.chat_win                                                        # 仅初次触发时新建，后续只重复升起
 
     def open_debug_window(self):
         if self.debug_win is None:
-            self.debug_win = DebugDialog(self.engine)
+            self.debug_win = DebugDialog(
+                self.engine,
+                get_ai_config=lambda: self.ai_config,
+                on_open_ai_settings=self.open_ai_settings_dialog,
+            )
             self.debug_win.aha_triggered.connect(self.show_happy)
+        self.debug_win.refresh_mode_badge()
         self.debug_win.open_debug()
         return self.debug_win                                                       # 只初次触发时新建并连接一次show_happy
     # aha_btn被click，自动发送信号触发.on_aha方法，进而发送aha_triggered触发.show_happy换皮肤
+
+    def open_ai_settings_dialog(self):
+        if self.ai_win is None:
+            self.ai_win = AISettingsDialog(
+                self.ai_config,
+                on_save=self.set_ai_config,
+            )
+        self.ai_win.sync_config(self.ai_config)
+        self.ai_win.show()
+        self.ai_win.raise_()
+        self.ai_win.activateWindow()
+        return self.ai_win
 
     def open_wardrobe_dialog(self):
         if self.wardrobe_win is None:
@@ -933,6 +1460,7 @@ class DuckWindow(QWidget):
             skin_group.addAction(act)
             skin_menu.addAction(act)                                                # 先把选项传给skin_group作为互斥组，再传skin_menu确保在子菜单中显示出来
         menu.addAction("自由换装衣橱…", self.open_wardrobe_dialog)
+        menu.addAction("AI 对话设置…", self.open_ai_settings_dialog)
 
         remind_menu = menu.addMenu("主动提醒设置")
         interval_group = QActionGroup(remind_menu)
@@ -1002,6 +1530,8 @@ class DuckWindow(QWidget):
             self.debug_win.close()
         if self.wardrobe_win is not None:
             self.wardrobe_win.close()
+        if self.ai_win is not None:
+            self.ai_win.close()
         self.closed.emit()
         super().closeEvent(event)                                                  # 先停闹钟、关气泡和已打开的子窗、发射closed信号触发app.quit，最后交给父类QWidget完成窗口关闭收尾
 

@@ -1,8 +1,12 @@
-"""Automated PySide6 UI tests for clear-history and PNG/GIF appearance switching."""
+"""Automated PySide6 UI tests for clear-history, PNG/GIF appearance, wardrobe, and AI chat."""
+import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -12,9 +16,10 @@ if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 import main as duck_main
+from ai_client import PROVIDER_PRESETS, AIConfig
 from duck_brain import SKINS, DialogueEngine
 from settings_store import default_settings, load_settings, save_settings
 from wardrobe import COATS, DEFAULT_WARDROBE, FACEWEARS, HEADWEARS, NECKWEARS, WardrobeState
@@ -23,6 +28,76 @@ from wardrobe import COATS, DEFAULT_WARDROBE, FACEWEARS, HEADWEARS, NECKWEARS, W
 def _image_bytes(pix):
     img = pix.toImage().convertToFormat(QImage.Format_RGBA8888)
     return bytes(img.constBits())
+
+
+def _wait_until(predicate, timeout=3.0):
+    deadline = time.monotonic() + timeout
+    app = QApplication.instance()
+    while time.monotonic() < deadline:
+        if app is not None:
+            app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    if app is not None:
+        app.processEvents()
+    return bool(predicate())
+
+
+class _MockAIServer:
+    def __init__(self):
+        self.requests = []
+        self.status_code = 200
+        self.reply_text = "模拟小黄鸭 AI 回复"
+        self.delay_sec = 0.0
+        self._lock = threading.Lock()
+        parent = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+                body = json.loads(raw.decode("utf-8")) if raw else {}
+                with parent._lock:
+                    parent.requests.append(
+                        {
+                            "path": self.path,
+                            "headers": dict(self.headers),
+                            "body": body,
+                        }
+                    )
+                    status = parent.status_code
+                    reply = parent.reply_text
+                    delay = parent.delay_sec
+                if delay > 0:
+                    time.sleep(delay)
+                try:
+                    if status == 200:
+                        payload = {"choices": [{"message": {"content": reply}}]}
+                    else:
+                        payload = {"error": {"message": f"mock error {status}"}}
+                    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(encoded)))
+                    self.end_headers()
+                    self.wfile.write(encoded)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.base_url = f"http://127.0.0.1:{self.server.server_port}/v1"
+        self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self._thread.join(timeout=2.0)
 
 
 class DuckUITests(unittest.TestCase):
@@ -492,13 +567,328 @@ class DuckUITests(unittest.TestCase):
             self.assertEqual(win2.interval, 900)
             self.assertTrue(win2.dnd)
             self.assertFalse(win2.sound_enabled)
-            self.assertEqual(win2.ai_raw_config, seeded["ai"])
+            self.assertEqual(win2.ai_config.to_dict(), seeded["ai"])
             self.assertEqual(
                 win2.label.pixmap().cacheKey(),
                 win2.active_gif_normal[win2.gif_frame_idx].cacheKey(),
             )
         finally:
             win2.close()
+
+    def _start_mock_server(self):
+        server = _MockAIServer()
+        self.addCleanup(server.close)
+        return server
+
+    def _make_ready_cfg(self, base_url, model="mock-model", api_key="sk-mock"):
+        return AIConfig(
+            enabled=True,
+            provider_preset="custom",
+            protocol="openai_chat",
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+        )
+
+    def test_chat_and_debug_offline_mode_badge_and_zero_http_calls(self):
+        server = self._start_mock_server()
+        disabled_cfg = AIConfig(
+            enabled=False,
+            provider_preset="deepseek",
+            protocol="openai_chat",
+            base_url=server.base_url,
+            api_key="sk-unused",
+            model="mock-model",
+        )
+        missing_key_cfg = AIConfig(
+            enabled=True,
+            provider_preset="deepseek",
+            protocol="openai_chat",
+            base_url=server.base_url,
+            api_key="",
+            model="mock-model",
+        )
+
+        opened = []
+        chat_dlg = duck_main.ChatDialog(
+            DialogueEngine(),
+            get_ai_config=lambda: disabled_cfg,
+            on_open_ai_settings=lambda: opened.append("chat"),
+        )
+        debug_dlg = duck_main.DebugDialog(
+            DialogueEngine(),
+            get_ai_config=lambda: missing_key_cfg,
+            on_open_ai_settings=lambda: opened.append("debug"),
+        )
+        try:
+            self.assertEqual(chat_dlg.mode_btn.text(), "离线语料 · 配置AI")
+            self.assertEqual(debug_dlg.mode_btn.text(), "离线语料 · 配置AI")
+            chat_dlg.mode_btn.click()
+            debug_dlg.mode_btn.click()
+            self.assertEqual(opened, ["chat", "debug"])
+
+            chat_dlg.input.setText("今天有点累")
+            chat_dlg.on_send()
+            self.assertIn("小黄鸭：", chat_dlg.box.toPlainText())
+
+            debug_dlg.input.setText("程序报 KeyError")
+            debug_dlg.on_send()
+            self.assertIn("小黄鸭：", debug_dlg.box.toPlainText())
+            self.assertEqual(len(server.requests), 0)
+        finally:
+            chat_dlg.close()
+            debug_dlg.close()
+
+    def test_chat_dialog_async_ai_reply_and_clear_history(self):
+        server = self._start_mock_server()
+        server.delay_sec = 0.08
+        server.reply_text = "异步聊天回复来啦"
+        cfg = self._make_ready_cfg(server.base_url)
+        dlg = duck_main.ChatDialog(DialogueEngine(), get_ai_config=lambda: cfg)
+        try:
+            self.assertEqual(dlg.mode_btn.text(), "AI · mock-model")
+            dlg.input.setText("第一句你好")
+            dlg.on_send()
+            self.assertIsNotNone(dlg._pending_request_id)
+            self.assertFalse(dlg.send_btn.isEnabled())
+            self.assertEqual(dlg.send_btn.text(), "思考中…")
+
+            # Duplicate submit while in-flight is ignored without clearing input
+            dlg.input.setText("不应被发出的草稿")
+            dlg.on_send()
+            self.assertEqual(dlg.input.text(), "不应被发出的草稿")
+            dlg.input.clear()
+
+            self.assertTrue(
+                _wait_until(lambda: dlg._pending_request_id is None and not dlg._workers)
+            )
+            self.assertTrue(dlg.send_btn.isEnabled())
+            self.assertEqual(dlg.send_btn.text(), "发送")
+            self.assertIn("小黄鸭：异步聊天回复来啦", dlg.box.toPlainText())
+            self.assertEqual(
+                dlg.history,
+                [
+                    {"role": "user", "content": "第一句你好"},
+                    {"role": "assistant", "content": "异步聊天回复来啦"},
+                ],
+            )
+            self.assertEqual(len(server.requests), 1)
+            self.assertEqual(server.requests[0]["headers"].get("Authorization"), "Bearer sk-mock")
+
+            # Second turn sends prior history
+            server.reply_text = "第二句也收到啦"
+            dlg.input.setText("继续聊聊")
+            dlg.on_send()
+            self.assertTrue(
+                _wait_until(lambda: dlg._pending_request_id is None and not dlg._workers)
+            )
+            self.assertEqual(len(server.requests), 2)
+            sent_messages = server.requests[1]["body"]["messages"]
+            self.assertEqual(
+                sent_messages[1:],
+                [
+                    {"role": "user", "content": "第一句你好"},
+                    {"role": "assistant", "content": "异步聊天回复来啦"},
+                    {"role": "user", "content": "继续聊聊"},
+                ],
+            )
+
+            self._find_button(dlg, "清空记录").click()
+            self.assertEqual(dlg.box.toPlainText(), "")
+            self.assertEqual(dlg.history, [])
+        finally:
+            dlg.close()
+
+    def test_debug_dialog_async_ai_reply_and_reset_clears_history(self):
+        server = self._start_mock_server()
+        server.reply_text = "你期望这个函数返回什么呢？"
+        cfg = self._make_ready_cfg(server.base_url)
+        dlg = duck_main.DebugDialog(DialogueEngine(), get_ai_config=lambda: cfg)
+        try:
+            self.assertEqual(dlg.mode_btn.text(), "AI · mock-model")
+            dlg.input.setText("循环下标越界了")
+            dlg.on_send()
+            self.assertTrue(
+                _wait_until(lambda: dlg._pending_request_id is None and not dlg._workers)
+            )
+            self.assertIn("小黄鸭：你期望这个函数返回什么呢？", dlg.box.toPlainText())
+            self.assertEqual(len(dlg.history), 2)
+            sys_msg = server.requests[0]["body"]["messages"][0]["content"]
+            self.assertIn("小黄鸭调试", sys_msg)
+
+            self._find_button(dlg, "换个问题").click()
+            self.assertEqual(dlg.history, [])
+            self.assertIn("重新开始", dlg.box.toPlainText())
+        finally:
+            dlg.close()
+
+    def test_chat_and_debug_http_401_displays_hint_and_offline_fallback(self):
+        server = self._start_mock_server()
+        server.status_code = 401
+        cfg = self._make_ready_cfg(server.base_url)
+
+        chat_dlg = duck_main.ChatDialog(DialogueEngine(), get_ai_config=lambda: cfg)
+        debug_dlg = duck_main.DebugDialog(DialogueEngine(), get_ai_config=lambda: cfg)
+        try:
+            chat_dlg.input.setText("写论文卡住了")
+            chat_dlg.on_send()
+            self.assertTrue(
+                _wait_until(
+                    lambda: chat_dlg._pending_request_id is None and not chat_dlg._workers
+                )
+            )
+            chat_text = chat_dlg.box.toPlainText()
+            self.assertIn("401", chat_text)
+            self.assertIn("离线语料", chat_text)
+            self.assertIn("小黄鸭：", chat_text)
+            self.assertEqual(chat_dlg.history, [])
+            self.assertTrue(chat_dlg.send_btn.isEnabled())
+
+            debug_dlg.input.setText("接口报 401")
+            debug_dlg.on_send()
+            self.assertTrue(
+                _wait_until(
+                    lambda: debug_dlg._pending_request_id is None and not debug_dlg._workers
+                )
+            )
+            debug_text = debug_dlg.box.toPlainText()
+            self.assertIn("401", debug_text)
+            self.assertIn("离线语料", debug_text)
+            self.assertIn("小黄鸭：", debug_text)
+            self.assertEqual(debug_dlg.history, [])
+            self.assertTrue(debug_dlg.send_btn.isEnabled())
+        finally:
+            chat_dlg.close()
+            debug_dlg.close()
+
+    def test_stale_ai_reply_discarded_on_clear_reset_aha_and_close(self):
+        server = self._start_mock_server()
+        server.delay_sec = 0.25
+        server.reply_text = "LATE_SECRET_REPLY"
+        cfg = self._make_ready_cfg(server.base_url)
+
+        # 1. ChatDialog clear_history while in-flight
+        chat_dlg = duck_main.ChatDialog(DialogueEngine(), get_ai_config=lambda: cfg)
+        chat_dlg.input.setText("在途聊天")
+        chat_dlg.on_send()
+        self.assertTrue(_wait_until(lambda: len(server.requests) >= 1))
+        time.sleep(0.05)
+        self._find_button(chat_dlg, "清空记录").click()
+        self.assertEqual(chat_dlg.box.toPlainText(), "")
+        self.assertTrue(chat_dlg.send_btn.isEnabled())
+        self.assertTrue(_wait_until(lambda: not chat_dlg._workers, timeout=2.0))
+        self.assertEqual(chat_dlg.box.toPlainText(), "")
+        self.assertEqual(chat_dlg.history, [])
+        chat_dlg.close()
+
+        # 2. DebugDialog on_reset while in-flight
+        prev_count = len(server.requests)
+        debug_dlg = duck_main.DebugDialog(DialogueEngine(), get_ai_config=lambda: cfg)
+        debug_dlg.input.setText("在途调试1")
+        debug_dlg.on_send()
+        self.assertTrue(_wait_until(lambda: len(server.requests) > prev_count))
+        time.sleep(0.05)
+        self._find_button(debug_dlg, "换个问题").click()
+        self.assertTrue(_wait_until(lambda: not debug_dlg._workers, timeout=2.0))
+        self.assertNotIn("LATE_SECRET_REPLY", debug_dlg.box.toPlainText())
+        self.assertEqual(debug_dlg.history, [])
+
+        # 3. DebugDialog on_aha while in-flight
+        prev_count = len(server.requests)
+        debug_dlg.input.setText("在途调试2")
+        debug_dlg.on_send()
+        self.assertTrue(_wait_until(lambda: len(server.requests) > prev_count))
+        time.sleep(0.05)
+        self._find_button(debug_dlg, "我顿悟啦！").click()
+        self.assertTrue(_wait_until(lambda: not debug_dlg._workers, timeout=2.0))
+        self.assertNotIn("LATE_SECRET_REPLY", debug_dlg.box.toPlainText())
+        self.assertEqual(debug_dlg.history, [])
+        debug_dlg.close()
+
+        # 4. ChatDialog close() while in-flight
+        prev_count = len(server.requests)
+        chat_dlg2 = duck_main.ChatDialog(DialogueEngine(), get_ai_config=lambda: cfg)
+        chat_dlg2.input.setText("关闭前消息")
+        chat_dlg2.on_send()
+        self.assertTrue(_wait_until(lambda: len(server.requests) > prev_count))
+        time.sleep(0.05)
+        chat_dlg2.close()
+        self.assertTrue(_wait_until(lambda: not chat_dlg2._workers, timeout=2.0))
+        self.assertNotIn("LATE_SECRET_REPLY", chat_dlg2.box.toPlainText())
+        self.assertEqual(chat_dlg2.history, [])
+
+    def test_ai_settings_dialog_preset_test_connection_and_persistence(self):
+        server = self._start_mock_server()
+        server.reply_text = "连接成功"
+        win = duck_main.DuckWindow(settings_path=self._settings_path)
+        try:
+            menu = win.build_context_menu()
+            actions = menu.actions()
+            wardrobe_idx = next(i for i, a in enumerate(actions) if a.text() == "自由换装衣橱…")
+            self.assertEqual(actions[wardrobe_idx + 1].text(), "AI 对话设置…")
+
+            chat_win = win.open_chat_window()
+            debug_win = win.open_debug_window()
+            self.assertEqual(chat_win.mode_btn.text(), "离线语料 · 配置AI")
+            self.assertEqual(debug_win.mode_btn.text(), "离线语料 · 配置AI")
+
+            actions[wardrobe_idx + 1].trigger()
+            dlg = win.ai_win
+            self.assertIsNotNone(dlg)
+            self.assertIsInstance(dlg, duck_main.AISettingsDialog)
+            self.assertEqual(dlg.windowTitle(), "小黄鸭 AI 对话设置")
+
+            dlg.api_key_edit.setText("sk-keep-me")
+            self.assertEqual(dlg.api_key_edit.echoMode(), QLineEdit.Password)
+            dlg.toggle_key_btn.click()
+            self.assertEqual(dlg.api_key_edit.echoMode(), QLineEdit.Normal)
+            self.assertEqual(dlg.toggle_key_btn.text(), "隐藏")
+            dlg.toggle_key_btn.click()
+            self.assertEqual(dlg.api_key_edit.echoMode(), QLineEdit.Password)
+            self.assertEqual(dlg.toggle_key_btn.text(), "显示")
+
+            for preset_key in ("anthropic", "gemini", "ollama"):
+                idx = dlg.preset_combo.findData(preset_key)
+                self.assertGreaterEqual(idx, 0)
+                dlg.preset_combo.setCurrentIndex(idx)
+                preset = PROVIDER_PRESETS[preset_key]
+                self.assertEqual(dlg.protocol_combo.currentData(), preset["protocol"])
+                self.assertEqual(dlg.base_url_edit.text(), preset["base_url"])
+                self.assertEqual(dlg.model_edit.text(), preset["model"])
+                self.assertEqual(dlg.api_key_edit.text(), "sk-keep-me")
+
+            dlg.system_prompt_edit.setPlainText("自定义人设")
+            self._find_button(dlg, "恢复默认人设").click()
+            self.assertEqual(dlg.system_prompt_edit.toPlainText(), "")
+
+            dlg.preset_combo.setCurrentIndex(dlg.preset_combo.findData("custom"))
+            dlg.protocol_combo.setCurrentIndex(dlg.protocol_combo.findData("openai_chat"))
+            dlg.base_url_edit.setText(server.base_url)
+            dlg.model_edit.setText("mock-model")
+            dlg.enabled_check.setChecked(True)
+
+            # Failure status check (401)
+            server.status_code = 401
+            dlg.test_btn.click()
+            self.assertFalse(dlg.test_btn.isEnabled())
+            self.assertTrue(_wait_until(lambda: dlg.test_btn.isEnabled() and not dlg._workers))
+            self.assertIn("401", dlg.status_label.text())
+
+            # Success status check (200)
+            server.status_code = 200
+            dlg.test_btn.click()
+            self.assertTrue(_wait_until(lambda: dlg.test_btn.isEnabled() and not dlg._workers))
+            self.assertIn("连接成功", dlg.status_label.text())
+
+            expected_cfg = dlg.build_config()
+            dlg.save_btn.click()
+
+            self.assertEqual(win.ai_config, expected_cfg)
+            self.assertEqual(load_settings(self._settings_path)["ai"], expected_cfg.to_dict())
+            self.assertEqual(chat_win.mode_btn.text(), "AI · mock-model")
+            self.assertEqual(debug_win.mode_btn.text(), "AI · mock-model")
+        finally:
+            win.close()
 
 
 if __name__ == "__main__":
