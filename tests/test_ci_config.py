@@ -59,6 +59,13 @@ class TestMobileCapacitorConfig(unittest.TestCase):
         self.assertEqual(scripts.get("cap:add:android"), "npx cap add android")
         self.assertEqual(scripts.get("cap:sync"), "npx cap sync android")
 
+    def test_mobile_package_lock_exists(self):
+        lock_path = MOBILE_DIR / "package-lock.json"
+        self.assertTrue(lock_path.is_file(), f"Missing {lock_path}")
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        self.assertEqual(lock.get("name"), "little-rubber-duck-mobile")
+        self.assertIn("packages", lock)
+
     def test_capacitor_config_json(self):
         cfg_path = MOBILE_DIR / "capacitor.config.json"
         self.assertTrue(cfg_path.is_file(), f"Missing {cfg_path}")
@@ -71,7 +78,7 @@ class TestMobileCapacitorConfig(unittest.TestCase):
 
         server = cfg.get("server", {})
         self.assertEqual(server.get("androidScheme"), "https")
-        self.assertIs(server.get("cleartext"), True)
+        self.assertNotIn("cleartext", server)
 
         cap_http = cfg.get("plugins", {}).get("CapacitorHttp", {})
         self.assertIs(cap_http.get("enabled"), True)
@@ -162,7 +169,7 @@ class TestGitHubWorkflows(unittest.TestCase):
             self.assertIn(".github/workflows/build-android-apk.yml", push_cfg.get("paths", []))
             self.assertEqual(push_cfg.get("tags"), ["v*"])
 
-            self.assertEqual(data.get("permissions"), {"contents": "write"})
+            self.assertEqual(data.get("permissions"), {"contents": "read"})
 
             job = data.get("jobs", {}).get("build-apk", {})
             self.assertEqual(job.get("runs-on"), "ubuntu-latest")
@@ -181,14 +188,51 @@ class TestGitHubWorkflows(unittest.TestCase):
             self.assertEqual(upload_step.get("with", {}).get("retention-days"), 90)
 
             run_scripts = "\n".join(s.get("run", "") for s in steps if "run" in s)
+            self.assertIn("npm ci --no-audit --no-fund", run_scripts)
+            self.assertNotIn("npm install", run_scripts)
             self.assertIn("npx cap add android", run_scripts)
             self.assertIn("npx cap sync android", run_scripts)
             self.assertIn("icon-512.png", run_scripts)
-            self.assertIn("usesCleartextTraffic", run_scripts)
+            self.assertIn("if not targets:", run_scripts)
+            self.assertIn("No Android launcher icons found!", run_scripts)
+            self.assertIn("0.66", run_scripts)
+            self.assertIn("network_security_config.xml", run_scripts)
+            self.assertIn("networkSecurityConfig", run_scripts)
+            self.assertIn('cleartextTrafficPermitted="false"', run_scripts)
+            self.assertIn("localhost", run_scripts)
+            self.assertIn("127.0.0.1", run_scripts)
+            self.assertIn("10.0.2.2", run_scripts)
+            self.assertNotIn("usesCleartextTraffic", run_scripts)
             self.assertIn("./gradlew assembleDebug", run_scripts)
             self.assertIn("LittleRubberDuck-Android.apk", run_scripts)
-            self.assertIn("gh release upload", run_scripts)
+            self.assertNotIn("gh release upload", run_scripts)
+
+            release_job = data.get("jobs", {}).get("attach-release", {})
+            self.assertEqual(release_job.get("needs"), "build-apk")
+            self.assertEqual(release_job.get("if"), "startsWith(github.ref, 'refs/tags/v')")
+            self.assertEqual(release_job.get("runs-on"), "ubuntu-latest")
+            self.assertEqual(release_job.get("permissions"), {"contents": "write"})
+            release_steps = release_job.get("steps", [])
+            download_step = next(
+                s for s in release_steps if s.get("uses") == "actions/download-artifact@v4"
+            )
+            self.assertEqual(download_step.get("with", {}).get("name"), "LittleRubberDuck-Android-APK")
+            release_run_scripts = "\n".join(s.get("run", "") for s in release_steps if "run" in s)
+            self.assertIn("gh release upload", release_run_scripts)
+            release_env = next(
+                (s.get("env", {}) for s in release_steps if "gh release upload" in s.get("run", "")),
+                {},
+            )
+            self.assertEqual(release_env.get("GH_REPO"), "${{ github.repository }}")
         else:
+            self.assertIn("npm ci --no-audit --no-fund", raw)
+            self.assertIn("network_security_config.xml", raw)
+            self.assertIn("networkSecurityConfig", raw)
+            self.assertNotIn("usesCleartextTraffic", raw)
+            self.assertIn("if not targets:", raw)
+            self.assertIn("0.66", raw)
+            self.assertIn("attach-release:", raw)
+            self.assertIn("actions/download-artifact@v4", raw)
             self.assertIn("assembleDebug", raw)
             self.assertIn("LittleRubberDuck-Android.apk", raw)
             self.assertIn("actions/upload-artifact@v4", raw)

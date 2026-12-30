@@ -265,7 +265,7 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertIs(loaded["sound_enabled"], True)
             self.assertIs(loaded["ai"]["enabled"], False)
             self.assertEqual(loaded["ai"]["protocol"], "openai_chat")
-            self.assertEqual(loaded["ai"]["temperature"], 2.0)
+            self.assertEqual(loaded["ai"]["temperature"], 1.5)
             self.assertEqual(loaded["ai"]["timeout_sec"], 30)
 
     def test_load_settings_legacy_skin_migrates_to_wardrobe(self):
@@ -339,6 +339,7 @@ class AIClientConfigAndRequestTests(unittest.TestCase):
 
     def test_ai_config_is_ready_rules(self):
         self.assertFalse(ai_client.AIConfig(enabled=False, api_key="sk-123").is_ready())
+        self.assertFalse(ai_client.AIConfig(enabled=True, protocol="xml", api_key="sk").is_ready())
         self.assertFalse(ai_client.AIConfig(enabled=True, provider_preset="deepseek", api_key="   ").is_ready())
         self.assertTrue(
             ai_client.AIConfig(
@@ -392,7 +393,12 @@ class AIClientConfigAndRequestTests(unittest.TestCase):
         self.assertEqual(cfg.base_url, "")
         self.assertEqual(cfg.model, "")
         self.assertEqual(cfg.temperature, 0.7)
-        self.assertEqual(cfg.timeout_sec, 1)
+        self.assertEqual(cfg.timeout_sec, 5)
+
+        self.assertEqual(ai_client.AIConfig.from_dict({"temperature": -0.5}).temperature, 0.0)
+        self.assertEqual(ai_client.AIConfig.from_dict({"temperature": 2.0}).temperature, 1.5)
+        self.assertEqual(ai_client.AIConfig.from_dict({"timeout_sec": 1}).timeout_sec, 5)
+        self.assertEqual(ai_client.AIConfig.from_dict({"timeout_sec": 300}).timeout_sec, 120)
 
     def test_build_request_openai_chat_endpoint_normalization(self):
         cases = [

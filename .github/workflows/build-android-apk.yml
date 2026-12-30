@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-apk:
@@ -33,7 +33,7 @@ jobs:
       - name: Install Capacitor & Generate Android Project
         working-directory: mobile
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npx cap add android
 
           if ! python3 -c "import PIL" 2>/dev/null; then
@@ -51,6 +51,8 @@ jobs:
 
           src_icon = "www/assets/icon-512.png"
           targets = sorted(glob.glob("android/app/src/main/res/mipmap-*/ic_launcher*.png"))
+          if not targets:
+              raise SystemExit("No Android launcher icons found!")
           density_sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -69,34 +71,82 @@ jobs:
                   base_rgba = base.convert("RGBA")
                   for path in targets:
                       with Image.open(path) as existing:
-                          size = existing.size
-                      resized = base_rgba.resize(size, Image.Resampling.LANCZOS)
-                      resized.save(path, format="PNG")
+                          w, h = existing.size
+                      if os.path.basename(path) == "ic_launcher_foreground.png":
+                          inner_w, inner_h = round(w * 0.66), round(h * 0.66)
+                          resized = base_rgba.resize((inner_w, inner_h), Image.Resampling.LANCZOS)
+                          canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                          canvas.alpha_composite(resized, ((w - inner_w) // 2, (h - inner_h) // 2))
+                          canvas.save(path, format="PNG")
+                      else:
+                          resized = base_rgba.resize((w, h), Image.Resampling.LANCZOS)
+                          resized.save(path, format="PNG")
           elif shutil.which("convert"):
               for path in targets:
                   parent = os.path.basename(os.path.dirname(path))
                   px = density_sizes.get(parent, 192)
-                  if "foreground" in os.path.basename(path):
+                  if os.path.basename(path) == "ic_launcher_foreground.png":
                       px = int(px * 108 / 48)
-                  subprocess.run(
-                      ["convert", src_icon, "-resize", f"{px}x{px}", path],
-                      check=True,
-                  )
+                      inner_px = round(px * 0.66)
+                      subprocess.run(
+                          [
+                              "convert",
+                              src_icon,
+                              "-resize",
+                              f"{inner_px}x{inner_px}",
+                              "-background",
+                              "none",
+                              "-gravity",
+                              "center",
+                              "-extent",
+                              f"{px}x{px}",
+                              path,
+                          ],
+                          check=True,
+                      )
+                  else:
+                      subprocess.run(
+                          ["convert", src_icon, "-resize", f"{px}x{px}", path],
+                          check=True,
+                      )
           else:
               raise RuntimeError("Neither Pillow nor ImageMagick convert is available")
+
+          nsc_dir = "android/app/src/main/res/xml"
+          os.makedirs(nsc_dir, exist_ok=True)
+          nsc_path = os.path.join(nsc_dir, "network_security_config.xml")
+          with open(nsc_path, "w", encoding="utf-8") as fh:
+              fh.write(
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  "<network-security-config>\n"
+                  '    <base-config cleartextTrafficPermitted="false" />\n'
+                  '    <domain-config cleartextTrafficPermitted="true">\n'
+                  '        <domain includeSubdomains="false">localhost</domain>\n'
+                  '        <domain includeSubdomains="false">127.0.0.1</domain>\n'
+                  '        <domain includeSubdomains="false">10.0.2.2</domain>\n'
+                  "    </domain-config>\n"
+                  "</network-security-config>\n"
+              )
 
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r", encoding="utf-8") as fh:
               manifest = fh.read()
-          if 'android:usesCleartextTraffic="true"' not in manifest:
+          if 'android:networkSecurityConfig="@xml/network_security_config"' not in manifest:
               manifest, count = re.subn(
-                  r"<application\b",
-                  '<application\n        android:usesCleartextTraffic="true"',
+                  r'android:networkSecurityConfig="[^"]*"',
+                  'android:networkSecurityConfig="@xml/network_security_config"',
                   manifest,
                   count=1,
               )
+              if count == 0:
+                  manifest, count = re.subn(
+                      r"<application\b",
+                      '<application\n        android:networkSecurityConfig="@xml/network_security_config"',
+                      manifest,
+                      count=1,
+                  )
               if count != 1:
-                  raise RuntimeError("Failed to inject usesCleartextTraffic into AndroidManifest.xml")
+                  raise RuntimeError("Failed to inject networkSecurityConfig into AndroidManifest.xml")
               with open(manifest_path, "w", encoding="utf-8") as fh:
                   fh.write(manifest)
           PY
@@ -121,10 +171,22 @@ jobs:
           path: LittleRubberDuck-Android.apk
           retention-days: 90
 
+  attach-release:
+    needs: build-apk
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: LittleRubberDuck-Android-APK
+
       - name: Attach APK to GitHub Release (on version tag)
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes

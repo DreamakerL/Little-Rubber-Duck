@@ -121,13 +121,13 @@ class AIError(Exception):
 
 def _sanitize_temperature(value) -> float:
     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-        return max(0.0, min(2.0, float(value)))
+        return max(0.0, min(1.5, float(value)))
     return 0.7
 
 
 def _sanitize_timeout(value) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
-        return max(1, min(300, value))
+        return max(5, min(120, value))
     return 30
 
 
@@ -147,6 +147,8 @@ class AIConfig:
 
     def is_ready(self) -> bool:
         if not self.enabled:
+            return False
+        if self.protocol not in PROTOCOLS:
             return False
         if not self.base_url.strip() or not self.model.strip():
             return False
