@@ -342,3 +342,38 @@ test("app.css and app.js satisfy mobile safe-area, relative path, storage key, a
   assert.doesNotMatch(js, /["']\/(?:assets|data|css|js|sw\.js)/);
   assert.match(js, /\.setState\(\{\s*wardrobe\b[\s\S]*?\bmode\b[\s\S]*?\bisHappy\b[\s\S]*?\}\)/);
 });
+
+test("mobile UX fixes: inline SVG gradient stroke, 16px input font-size, and non-blocking toast", () => {
+  const html = readWww("index.html");
+  assert.match(
+    html,
+    /<circle[^>]*id="pomo-ring-progress"[^>]*stroke="url\(#pomo-grad\)"/,
+    "#pomo-ring-progress must use inline SVG stroke=\"url(#pomo-grad)\"",
+  );
+
+  const css = readWww("css/app.css");
+  const pomoRule = css.match(/\.pomo-ring-progress\s*\{([^}]*)\}/);
+  assert.ok(pomoRule, ".pomo-ring-progress CSS rule must exist");
+  assert.doesNotMatch(
+    pomoRule[1],
+    /stroke\s*:\s*url\(#pomo-grad\)/,
+    "Remove external CSS url(#pomo-grad) from .pomo-ring-progress",
+  );
+  assert.doesNotMatch(
+    pomoRule[1],
+    /(?:^|[;\s])stroke\s*:/,
+    "Avoid CSS stroke overriding inline SVG gradient attribute on .pomo-ring-progress",
+  );
+
+  const chatInputRule = css.match(/\.chat-input\s*\{([^}]*)\}/);
+  assert.ok(chatInputRule, ".chat-input CSS rule must exist");
+  assert.match(chatInputRule[1], /font-size:\s*16px\s*;/, ".chat-input must use font-size: 16px");
+
+  const fieldControlsRule = css.match(/\.field input\[type="text"\][^{]*\{([^}]*)\}/);
+  assert.ok(fieldControlsRule, ".field input/select/textarea CSS rule must exist");
+  assert.match(fieldControlsRule[1], /font-size:\s*16px\s*;/, ".field controls must use font-size: 16px");
+
+  const toastRule = css.match(/\.toast\s*\{([^}]*)\}/);
+  assert.ok(toastRule, ".toast CSS rule must exist");
+  assert.match(toastRule[1], /pointer-events:\s*none\s*;/, ".toast must set pointer-events: none");
+});
