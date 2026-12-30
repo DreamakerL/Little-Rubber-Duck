@@ -11,6 +11,8 @@
 import math
 import random
 import sys
+import time
+import weakref
 from pathlib import Path
 
 try:
@@ -291,22 +293,70 @@ class SpeechBubble(QWidget):                                                    
 
 
 _ACTIVE_WORKERS = set()
+_WORKER_OWNERS = {}
 
 
 def _track_worker(worker: QThread, owner_list: list):
     owner_list.append(worker)
     _ACTIVE_WORKERS.add(worker)
+    _WORKER_OWNERS[id(worker)] = owner_list
+    worker_ref = weakref.ref(worker)
+    worker.finished.connect(
+        lambda ref=worker_ref: _on_worker_finished(ref),
+        Qt.QueuedConnection,
+    )
 
 
-def _release_worker(worker: QThread, owner_list: list):
-    if worker in owner_list:
+def _on_worker_finished(worker_ref):
+    worker = worker_ref()
+    if worker is not None:
+        _release_worker(worker)
+
+
+def _release_worker(worker: QThread):
+    try:
+        if worker.isRunning():
+            if not worker.wait(1000):
+                worker_ref = weakref.ref(worker)
+                QTimer.singleShot(50, lambda ref=worker_ref: _on_worker_finished(ref))
+                return
+    except RuntimeError:
+        pass
+    owner_list = _WORKER_OWNERS.pop(id(worker), None)
+    if owner_list is not None and worker in owner_list:
         owner_list.remove(worker)
     _ACTIVE_WORKERS.discard(worker)
     try:
-        worker.wait(100)
         worker.deleteLater()
     except RuntimeError:
         pass
+
+
+def _drain_active_workers(timeout_ms: int = 1500):
+    workers = list(_ACTIVE_WORKERS)
+    if not workers:
+        return
+    for worker in workers:
+        try:
+            worker.requestInterruption()
+            worker.quit()
+        except RuntimeError:
+            pass
+    deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+    for worker in workers:
+        try:
+            if worker.isRunning():
+                remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+                if remaining_ms > 0:
+                    worker.wait(remaining_ms)
+        except RuntimeError:
+            pass
+        try:
+            still_running = worker.isRunning()
+        except RuntimeError:
+            still_running = False
+        if not still_running:
+            _release_worker(worker)
 
 
 def _format_mode_badge(cfg):
@@ -352,30 +402,37 @@ class AIWorker(QThread):
     def run(self):
         try:
             reply = send_chat(self.cfg, self.history, self.user_text, mode=self.mode)
-            self.finished_reply.emit(self.request_id, reply, "")
+            if not self.isInterruptionRequested():
+                self.finished_reply.emit(self.request_id, reply, "")
         except AIError as exc:
-            self.finished_reply.emit(self.request_id, "", str(exc))
+            if not self.isInterruptionRequested():
+                self.finished_reply.emit(self.request_id, "", str(exc))
         except Exception as exc:
-            self.finished_reply.emit(self.request_id, "", f"请求异常：{exc}")
+            if not self.isInterruptionRequested():
+                self.finished_reply.emit(self.request_id, "", f"请求异常：{exc}")
 
 
 class AITestWorker(QThread):
     """后台异步连接测试线程。"""
 
-    finished_test = Signal(bool, str)
+    finished_test = Signal(int, bool, str)
 
-    def __init__(self, cfg: AIConfig, parent=None):
+    def __init__(self, request_id: int, cfg: AIConfig, parent=None):
         super().__init__(parent)
+        self.request_id = request_id
         self.cfg = cfg
 
     def run(self):
         try:
             reply = test_connection(self.cfg)
-            self.finished_test.emit(True, reply)
+            if not self.isInterruptionRequested():
+                self.finished_test.emit(self.request_id, True, reply)
         except AIError as exc:
-            self.finished_test.emit(False, str(exc))
+            if not self.isInterruptionRequested():
+                self.finished_test.emit(self.request_id, False, str(exc))
         except Exception as exc:
-            self.finished_test.emit(False, f"请求异常：{exc}")
+            if not self.isInterruptionRequested():
+                self.finished_test.emit(self.request_id, False, f"请求异常：{exc}")
 
 
 class AISettingsDialog(QDialog):
@@ -386,6 +443,8 @@ class AISettingsDialog(QDialog):
         self.on_save = on_save
         self._base_config = initial_config
         self._workers = []
+        self._test_seq = 0
+        self._pending_test_id = None
         self._active_test_worker = None
 
         self.setWindowTitle("小黄鸭 AI 对话设置")
@@ -542,26 +601,27 @@ class AISettingsDialog(QDialog):
         )
 
     def on_test_connection(self):
-        if self._active_test_worker is not None:
+        if self._pending_test_id is not None:
             return
         cfg = self.build_config()
+        self._test_seq += 1
+        req_id = self._test_seq
+        self._pending_test_id = req_id
         self.test_btn.setEnabled(False)
         self.test_btn.setText("测试中…")
         self.status_label.setStyleSheet("color:#6B5B3E;")
         self.status_label.setText("正在测试连接…")
 
-        worker = AITestWorker(cfg)
+        worker = AITestWorker(req_id, cfg)
         self._active_test_worker = worker
+        worker.finished_test.connect(self._on_test_finished, Qt.QueuedConnection)
         _track_worker(worker, self._workers)
-        worker.finished_test.connect(
-            lambda ok, msg, w=worker: self._on_test_finished(w, ok, msg)
-        )
-        worker.finished.connect(lambda w=worker: _release_worker(w, self._workers))
         worker.start()
 
-    def _on_test_finished(self, worker: QThread, ok: bool, message: str):
-        if worker is not self._active_test_worker:
+    def _on_test_finished(self, req_id: int, ok: bool, message: str):
+        if req_id != self._pending_test_id:
             return
+        self._pending_test_id = None
         self._active_test_worker = None
         self.test_btn.setEnabled(True)
         self.test_btn.setText("测试连接")
@@ -573,11 +633,14 @@ class AISettingsDialog(QDialog):
             self.status_label.setText(f"连接失败：{message}")
 
     def _cancel_pending_test(self):
+        self._test_seq += 1
+        self._pending_test_id = None
         worker = self._active_test_worker
         self._active_test_worker = None
         if worker is not None:
             try:
-                worker.finished_test.disconnect()
+                worker.requestInterruption()
+                worker.finished_test.disconnect(self._on_test_finished)
             except (RuntimeError, TypeError):
                 pass
         self.test_btn.setEnabled(True)
@@ -610,6 +673,7 @@ class ChatDialog(QDialog):
         self._request_seq = 0
         self._pending_request_id = None
         self._pending_user_text = ""
+        self._active_reply_worker = None
         self._workers = []
 
         self.setWindowTitle("和鸭鸭聊聊生活")
@@ -690,9 +754,9 @@ class ChatDialog(QDialog):
         self.send_btn.setText("思考中…")
 
         worker = AIWorker(req_id, cfg, list(self.history), user_text, mode="chat")
+        self._active_reply_worker = worker
+        worker.finished_reply.connect(self._on_ai_reply, Qt.QueuedConnection)
         _track_worker(worker, self._workers)
-        worker.finished_reply.connect(self._on_ai_reply)
-        worker.finished.connect(lambda w=worker: _release_worker(w, self._workers))
         worker.start()
 
     def _on_ai_reply(self, req_id: int, reply: str, error_msg: str):
@@ -701,6 +765,7 @@ class ChatDialog(QDialog):
         user_text = self._pending_user_text
         self._pending_request_id = None
         self._pending_user_text = ""
+        self._active_reply_worker = None
         self.send_btn.setEnabled(True)
         self.send_btn.setText("发送")
         if error_msg:
@@ -713,31 +778,33 @@ class ChatDialog(QDialog):
         self.history.append({"role": "assistant", "content": reply})
         self.history = self.history[-MAX_HISTORY_MESSAGES:]
 
-    def _cancel_pending_request(self, disconnect_workers=False):
+    def _cancel_pending_request(self):
         self._request_seq += 1
         self._pending_request_id = None
         self._pending_user_text = ""
+        worker = self._active_reply_worker
+        self._active_reply_worker = None
+        if worker is not None:
+            try:
+                worker.requestInterruption()
+                worker.finished_reply.disconnect(self._on_ai_reply)
+            except (RuntimeError, TypeError):
+                pass
         self.send_btn.setEnabled(True)
         self.send_btn.setText("发送")
-        if disconnect_workers:
-            for worker in list(self._workers):
-                try:
-                    worker.finished_reply.disconnect(self._on_ai_reply)
-                except (RuntimeError, TypeError):
-                    pass
 
     def clear_history(self):
-        self._cancel_pending_request(disconnect_workers=True)
+        self._cancel_pending_request()
         self.history.clear()
         self.box.clear()
         self.input.setFocus()                                                       # 手动清空聊天记录，并把焦点交回输入框方便继续输入
 
     def done(self, result):
-        self._cancel_pending_request(disconnect_workers=True)
+        self._cancel_pending_request()
         super().done(result)
 
     def closeEvent(self, event):
-        self._cancel_pending_request(disconnect_workers=True)
+        self._cancel_pending_request()
         super().closeEvent(event)
 
 
@@ -755,6 +822,7 @@ class DebugDialog(QDialog):
         self._request_seq = 0
         self._pending_request_id = None
         self._pending_user_text = ""
+        self._active_reply_worker = None
         self._workers = []
 
         self.setWindowTitle("小黄鸭调试台（5 步理思路）")
@@ -839,9 +907,9 @@ class DebugDialog(QDialog):
         self.send_btn.setText("思考中…")
 
         worker = AIWorker(req_id, cfg, list(self.history), user_text, mode="debug")
+        self._active_reply_worker = worker
+        worker.finished_reply.connect(self._on_ai_reply, Qt.QueuedConnection)
         _track_worker(worker, self._workers)
-        worker.finished_reply.connect(self._on_ai_reply)
-        worker.finished.connect(lambda w=worker: _release_worker(w, self._workers))
         worker.start()
 
     def _on_ai_reply(self, req_id: int, reply: str, error_msg: str):
@@ -850,6 +918,7 @@ class DebugDialog(QDialog):
         user_text = self._pending_user_text
         self._pending_request_id = None
         self._pending_user_text = ""
+        self._active_reply_worker = None
         self.send_btn.setEnabled(True)
         self.send_btn.setText("发送")
         if error_msg:
@@ -862,42 +931,44 @@ class DebugDialog(QDialog):
         self.history.append({"role": "assistant", "content": reply})
         self.history = self.history[-MAX_HISTORY_MESSAGES:]
 
-    def _cancel_pending_request(self, disconnect_workers=False):
+    def _cancel_pending_request(self):
         self._request_seq += 1
         self._pending_request_id = None
         self._pending_user_text = ""
+        worker = self._active_reply_worker
+        self._active_reply_worker = None
+        if worker is not None:
+            try:
+                worker.requestInterruption()
+                worker.finished_reply.disconnect(self._on_ai_reply)
+            except (RuntimeError, TypeError):
+                pass
         self.send_btn.setEnabled(True)
         self.send_btn.setText("发送")
-        if disconnect_workers:
-            for worker in list(self._workers):
-                try:
-                    worker.finished_reply.disconnect(self._on_ai_reply)
-                except (RuntimeError, TypeError):
-                    pass
 
     def on_aha(self):
-        self._cancel_pending_request(disconnect_workers=True)
+        self._cancel_pending_request()
         self.history.clear()
         self.box.append("小黄鸭：" + self.engine.celebrate_aha() + "\n")
         self.aha_triggered.emit()                                                   # 将庆祝返回值接入文本框，并发送庆祝信号，与下文小黄鸭换装联动
 
     def on_reset(self):
-        self._cancel_pending_request(disconnect_workers=True)
+        self._cancel_pending_request()
         self.history.clear()
         self.box.append("小黄鸭：好呀，我们重新开始！\n" + self.engine.start_debug() + "\n")    # 重新开始，回到第一步
 
     def clear_history(self):
-        self._cancel_pending_request(disconnect_workers=True)
+        self._cancel_pending_request()
         self.history.clear()
         self.box.clear()
         self.input.setFocus()                                                       # 手动清空调试消息记录（保留当前调试步骤，不打断思路）
 
     def done(self, result):
-        self._cancel_pending_request(disconnect_workers=True)
+        self._cancel_pending_request()
         super().done(result)
 
     def closeEvent(self, event):
-        self._cancel_pending_request(disconnect_workers=True)
+        self._cancel_pending_request()
         super().closeEvent(event)
 
 
@@ -1532,6 +1603,7 @@ class DuckWindow(QWidget):
             self.wardrobe_win.close()
         if self.ai_win is not None:
             self.ai_win.close()
+        _drain_active_workers()
         self.closed.emit()
         super().closeEvent(event)                                                  # 先停闹钟、关气泡和已打开的子窗、发射closed信号触发app.quit，最后交给父类QWidget完成窗口关闭收尾
 

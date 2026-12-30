@@ -890,6 +890,24 @@ class DuckUITests(unittest.TestCase):
         finally:
             win.close()
 
+    def test_duck_window_close_drains_in_flight_ai_worker(self):
+        server = self._start_mock_server()
+        server.delay_sec = 0.15
+        server.reply_text = "SHOULD_NOT_LEAK_ON_QUIT"
+        win = duck_main.DuckWindow(settings_path=self._settings_path)
+        win.set_ai_config(self._make_ready_cfg(server.base_url))
+
+        chat_win = win.open_chat_window()
+        chat_win.input.setText("退出前还在飞的消息")
+        chat_win.on_send()
+        self.assertTrue(_wait_until(lambda: len(server.requests) >= 1))
+        self.assertEqual(len(duck_main._ACTIVE_WORKERS), 1)
+
+        win.close()
+        self.assertFalse(duck_main._ACTIVE_WORKERS)
+        self.assertFalse(chat_win._workers)
+        self.assertNotIn("SHOULD_NOT_LEAK_ON_QUIT", chat_win.box.toPlainText())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
