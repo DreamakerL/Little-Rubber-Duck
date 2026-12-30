@@ -1,0 +1,289 @@
+"""Asset integrity and corpus export tests for Task 2 layered wardrobe assets."""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageSequence
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CODE_DIR = REPO_ROOT / "code"
+if str(CODE_DIR) not in sys.path:
+    sys.path.insert(0, str(CODE_DIR))
+
+import duck_brain
+import wardrobe
+
+COAT_LAYERS = (
+    "coat_yellow",
+    "coat_white",
+    "coat_black",
+    "coat_yellow_happy",
+    "coat_white_happy",
+    "coat_black_happy",
+)
+HEAD_LAYERS = ("head_crown", "head_beanie", "head_sprout", "head_halo")
+FACE_LAYERS = ("face_sunglasses", "face_glasses", "face_pixel_shades", "face_blush")
+NECK_LAYERS = ("neck_scarf", "neck_bowtie", "neck_tie", "neck_bell")
+ACCESSORY_LAYERS = HEAD_LAYERS + FACE_LAYERS + NECK_LAYERS
+ALL_LAYERS = COAT_LAYERS + ACCESSORY_LAYERS
+
+PNG_DIR = CODE_DIR / "assets" / "wardrobe" / "png"
+GIF_DIR = CODE_DIR / "assets" / "wardrobe" / "gif"
+MOBILE_ASSETS = REPO_ROOT / "mobile" / "www" / "assets"
+MOBILE_PNG_DIR = MOBILE_ASSETS / "wardrobe" / "png"
+MOBILE_SHEET_DIR = MOBILE_ASSETS / "wardrobe" / "gif_sheets"
+CORPUS_PATH = REPO_ROOT / "mobile" / "www" / "data" / "corpus.json"
+
+
+def _outer_boundary_mask(opaque: np.ndarray) -> np.ndarray:
+    """Return pixels in `opaque` that are 4-connected to a transparent pixel."""
+    padded = np.pad(opaque, 1, mode="constant", constant_values=False)
+    neighbor_trans = (
+        ~padded[:-2, 1:-1]
+        | ~padded[2:, 1:-1]
+        | ~padded[1:-1, :-2]
+        | ~padded[1:-1, 2:]
+    )
+    return opaque & neighbor_trans
+
+
+class WardrobeAssetTests(unittest.TestCase):
+    def test_existing_legacy_assets_preserved(self):
+        legacy_skins = ("classic", "sunglasses", "crown", "scarf", "midnight", "happy")
+        for skin in legacy_skins:
+            png_path = CODE_DIR / "assets" / f"duck_{skin}.png"
+            gif_path = CODE_DIR / "assets" / f"duck_{skin}.gif"
+            self.assertTrue(png_path.is_file(), f"Missing legacy PNG: {png_path}")
+            self.assertTrue(gif_path.is_file(), f"Missing legacy GIF: {gif_path}")
+            self.assertGreater(png_path.stat().st_size, 1000)
+            self.assertGreater(gif_path.stat().st_size, 1000)
+
+    def test_all_18_png_layers_exist_and_match_mobile_copies(self):
+        self.assertEqual(len(ALL_LAYERS), 18)
+        for name in ALL_LAYERS:
+            code_png = PNG_DIR / f"{name}.png"
+            mobile_png = MOBILE_PNG_DIR / f"{name}.png"
+            self.assertTrue(code_png.is_file(), f"Missing PNG layer: {code_png}")
+            self.assertTrue(mobile_png.is_file(), f"Missing mobile PNG layer: {mobile_png}")
+            self.assertEqual(
+                code_png.read_bytes(),
+                mobile_png.read_bytes(),
+                f"Mobile copy differs from code PNG: {name}",
+            )
+            with Image.open(code_png) as img:
+                self.assertEqual(img.size, (256, 256), f"Bad PNG size for {name}")
+                self.assertEqual(img.mode, "RGBA", f"Bad PNG mode for {name}")
+                arr = np.array(img)
+                opaque_count = int((arr[:, :, 3] > 20).sum())
+                self.assertGreater(opaque_count, 50, f"PNG layer appears empty: {name}")
+                if name in ACCESSORY_LAYERS:
+                    # Accessories must keep transparent background, not overwrite whole duck
+                    self.assertLess(
+                        opaque_count,
+                        15000,
+                        f"Accessory PNG layer too large (background leak?): {name} ({opaque_count})",
+                    )
+
+    def test_png_coat_palettes_and_yellow_identity(self):
+        classic_arr = np.array(Image.open(CODE_DIR / "assets" / "duck_classic.png").convert("RGBA"))
+        happy_arr = np.array(Image.open(CODE_DIR / "assets" / "duck_happy.png").convert("RGBA"))
+        cy_arr = np.array(Image.open(PNG_DIR / "coat_yellow.png").convert("RGBA"))
+        cyh_arr = np.array(Image.open(PNG_DIR / "coat_yellow_happy.png").convert("RGBA"))
+        np.testing.assert_array_equal(cy_arr, classic_arr)
+        np.testing.assert_array_equal(cyh_arr, happy_arr)
+
+        for name in ("coat_white", "coat_white_happy"):
+            arr = np.array(Image.open(PNG_DIR / f"{name}.png").convert("RGBA"))
+            opaque = arr[:, :, 3] > 240
+            # Pure yellow body pixels should be gone
+            yellow_body = opaque & (arr[:, :, 0] > 235) & (arr[:, :, 1] > 205) & (arr[:, :, 2] < 95)
+            self.assertLess(int(yellow_body.sum()), 20, f"{name} still has yellow body pixels")
+            white_body = opaque & (arr[:, :, 0] >= 245) & (arr[:, :, 1] >= 243) & (arr[:, :, 2] >= 238)
+            self.assertGreater(int(white_body.sum()), 6000, f"{name} lacks white coat fill")
+
+        for name in ("coat_black", "coat_black_happy"):
+            arr = np.array(Image.open(PNG_DIR / f"{name}.png").convert("RGBA"))
+            opaque = arr[:, :, 3] > 240
+            yellow_body = opaque & (arr[:, :, 0] > 235) & (arr[:, :, 1] > 205) & (arr[:, :, 2] < 95)
+            self.assertLess(int(yellow_body.sum()), 20, f"{name} still has yellow body pixels")
+            dark_body = (
+                opaque
+                & (arr[:, :, 0] >= 55) & (arr[:, :, 0] <= 80)
+                & (arr[:, :, 1] >= 66) & (arr[:, :, 1] <= 90)
+                & (arr[:, :, 2] >= 86) & (arr[:, :, 2] <= 112)
+            )
+            self.assertGreater(int(dark_body.sum()), 5000, f"{name} lacks midnight coat fill")
+
+    def test_all_18_gif_layers_specs_and_transparency(self):
+        for name in ALL_LAYERS:
+            gif_path = GIF_DIR / f"{name}.gif"
+            self.assertTrue(gif_path.is_file(), f"Missing GIF layer: {gif_path}")
+            raw_header = gif_path.read_bytes()[:6]
+            self.assertEqual(raw_header, b"GIF89a", f"GIF not GIF89a: {name}")
+
+            with Image.open(gif_path) as gif:
+                self.assertEqual(gif.size, (300, 300), f"Bad GIF size for {name}")
+                self.assertEqual(gif.info.get("loop"), 0, f"GIF loop != 0 for {name}")
+                self.assertEqual(gif.info.get("transparency"), 0, f"GIF transparency index != 0 for {name}")
+
+                frames = []
+                for idx, fr in enumerate(ImageSequence.Iterator(gif)):
+                    self.assertEqual(fr.info.get("duration"), 50, f"GIF {name} frame {idx} duration != 50")
+                    self.assertEqual(getattr(fr, "disposal_method", None), 2, f"GIF {name} frame {idx} disposal != 2")
+                    rgba = np.array(fr.convert("RGBA"))
+                    frames.append(rgba)
+                    opaque = rgba[:, :, 3] > 0
+                    cnt = int(opaque.sum())
+                    self.assertGreater(cnt, 30, f"GIF {name} frame {idx} empty")
+                    if name in ACCESSORY_LAYERS:
+                        self.assertLess(cnt, 20000, f"Accessory GIF {name} frame {idx} too large: {cnt}")
+                    # Top-left corner must always stay transparent
+                    self.assertEqual(int(rgba[0, 0, 3]), 0, f"GIF {name} frame {idx} top-left not transparent")
+                self.assertEqual(len(frames), 12, f"GIF {name} frame count != 12")
+
+    def test_all_18_sprite_sheets_frame_locked_to_gifs(self):
+        for name in ALL_LAYERS:
+            sheet_path = MOBILE_SHEET_DIR / f"{name}_sheet.png"
+            gif_path = GIF_DIR / f"{name}.gif"
+            self.assertTrue(sheet_path.is_file(), f"Missing sprite sheet: {sheet_path}")
+
+            with Image.open(sheet_path) as sheet, Image.open(gif_path) as gif:
+                self.assertEqual(sheet.size, (3600, 300), f"Bad sheet size for {name}")
+                self.assertEqual(sheet.mode, "RGBA", f"Bad sheet mode for {name}")
+                sheet_arr = np.array(sheet)
+                gif_frames = [np.array(fr.convert("RGBA")) for fr in ImageSequence.Iterator(gif)]
+                self.assertEqual(len(gif_frames), 12)
+
+                for i in range(12):
+                    sf = sheet_arr[:, i * 300 : (i + 1) * 300]
+                    gf = gif_frames[i]
+                    s_mask = sf[:, :, 3] >= 122
+                    g_mask = gf[:, :, 3] > 0
+                    inter = int((s_mask & g_mask).sum())
+                    union = int((s_mask | g_mask).sum())
+                    iou = inter / max(1, union)
+                    self.assertGreaterEqual(
+                        iou,
+                        0.98,
+                        f"Sprite sheet not frame-locked to GIF for {name} frame {i}: IoU={iou:.4f}",
+                    )
+                    # Check bounding boxes match within 1px
+                    sy, sx = np.where(s_mask)
+                    gy, gx = np.where(g_mask)
+                    for a, b, axis in ((sy, gy, "y"), (sx, gx, "x")):
+                        self.assertLessEqual(abs(int(a.min()) - int(b.min())), 1, f"{name} f{i} {axis}min drift")
+                        self.assertLessEqual(abs(int(a.max()) - int(b.max())), 1, f"{name} f{i} {axis}max drift")
+
+    def test_zero_white_halo_on_dark_background(self):
+        # For non-white coats and opaque-edged accessories, outer boundary pixels must not be near-white halo
+        check_gifs = (
+            "coat_yellow",
+            "coat_yellow_happy",
+            "coat_black",
+            "coat_black_happy",
+            "head_crown",
+            "head_beanie",
+            "head_sprout",
+            "face_sunglasses",
+            "face_glasses",
+            "face_pixel_shades",
+            "face_blush",
+            "neck_scarf",
+            "neck_bowtie",
+            "neck_tie",
+            "neck_bell",
+        )
+        for name in check_gifs:
+            with Image.open(GIF_DIR / f"{name}.gif") as gif:
+                for i, fr in enumerate(ImageSequence.Iterator(gif)):
+                    rgba = np.array(fr.convert("RGBA"))
+                    boundary = _outer_boundary_mask(rgba[:, :, 3] > 0)
+                    white_halo = (
+                        boundary
+                        & (rgba[:, :, 0] > 235)
+                        & (rgba[:, :, 1] > 235)
+                        & (rgba[:, :, 2] > 235)
+                    )
+                    self.assertEqual(
+                        int(white_halo.sum()),
+                        0,
+                        f"White halo pixels found on GIF {name} frame {i}: {int(white_halo.sum())}",
+                    )
+
+        # Also check sprite sheets have no high-brightness low-alpha halo contamination
+        for name in ("coat_yellow", "coat_black", "head_crown", "face_sunglasses", "neck_scarf"):
+            arr = np.array(Image.open(MOBILE_SHEET_DIR / f"{name}_sheet.png").convert("RGBA"))
+            semi = (arr[:, :, 3] > 0) & (arr[:, :, 3] < 180)
+            white_semi = semi & (arr[:, :, 0] > 240) & (arr[:, :, 1] > 240) & (arr[:, :, 2] > 240)
+            self.assertEqual(
+                int(white_semi.sum()),
+                0,
+                f"Semi-transparent white halo found on sheet {name}: {int(white_semi.sum())}",
+            )
+
+    def test_gif_coat_palettes_distinct_and_accurate(self):
+        for name, expected_rgb, tol in (
+            ("coat_yellow", (255, 224, 71), 12),
+            ("coat_white", (255, 253, 249), 12),
+            ("coat_black", (67, 78, 99), 12),
+        ):
+            with Image.open(GIF_DIR / f"{name}.gif") as gif:
+                fr = np.array(gif.convert("RGBA"))
+                opaque = fr[:, :, 3] > 0
+                diff = np.abs(fr[:, :, :3].astype(int) - np.array(expected_rgb)).max(axis=2)
+                matched = int((opaque & (diff <= tol)).sum())
+                self.assertGreater(matched, 5000, f"GIF {name} missing primary coat color {expected_rgb}")
+
+    def test_pwa_icons_and_audio_copied(self):
+        for fname, size in (("icon-192.png", (192, 192)), ("icon-512.png", (512, 512))):
+            path = MOBILE_ASSETS / fname
+            self.assertTrue(path.is_file(), f"Missing PWA icon: {path}")
+            with Image.open(path) as img:
+                self.assertEqual(img.size, size)
+
+        for wav in ("chime.wav", "chime_done.wav"):
+            src = CODE_DIR / "assets" / wav
+            dst = MOBILE_ASSETS / wav
+            self.assertTrue(dst.is_file(), f"Missing mobile audio: {dst}")
+            self.assertEqual(src.read_bytes(), dst.read_bytes(), f"Audio mismatch: {wav}")
+
+    def test_corpus_json_matches_live_python_sources(self):
+        self.assertTrue(CORPUS_PATH.is_file(), f"Missing corpus.json: {CORPUS_PATH}")
+        data = json.loads(CORPUS_PATH.read_text(encoding="utf-8"))
+
+        self.assertEqual(data["skins"], duck_brain.SKINS)
+        self.assertEqual(data["intervals"], {str(k): v for k, v in duck_brain.INTERVALS.items()})
+        self.assertEqual(data["pet_responses"], list(duck_brain.PET_RESPONSES))
+        self.assertEqual(data["stuck_keywords"], list(duck_brain.STUCK_KEYWORDS))
+        self.assertEqual(data["empathy_prefixes"], list(duck_brain.EMPATHY_PREFIXES))
+        self.assertEqual(data["debug_steps"], list(duck_brain.DEBUG_STEPS))
+        self.assertEqual(data["debug_loop"], list(duck_brain.DEBUG_LOOP))
+        self.assertEqual(data["aha_celebrations"], list(duck_brain.AHA_CELEBRATIONS))
+        expected_intents = [
+            {"keywords": list(kws), "replies": list(reps)}
+            for kws, reps in duck_brain.CHAT_INTENTS
+        ]
+        self.assertEqual(data["chat_intents"], expected_intents)
+        self.assertEqual(len(data["chat_intents"]), len(duck_brain.CHAT_INTENTS))
+        self.assertEqual(data["fallback_replies"], list(duck_brain.FALLBACK_REPLIES))
+        self.assertEqual(
+            data["period_topics"],
+            {k: list(v) for k, v in duck_brain.PERIOD_TOPICS.items()},
+        )
+        self.assertEqual(data["rest_care"], list(duck_brain.REST_CARE))
+
+        expected_wardrobe = {
+            "coats": wardrobe.COATS,
+            "headwears": wardrobe.HEADWEARS,
+            "facewears": wardrobe.FACEWEARS,
+            "neckwears": wardrobe.NECKWEARS,
+            "opaque_facewears": list(wardrobe.OPAQUE_FACEWEARS),
+            "presets": wardrobe.PRESET_WARDROBES,
+        }
+        self.assertEqual(data["wardrobe"], expected_wardrobe)
+
+
+if __name__ == "__main__":
+    unittest.main()

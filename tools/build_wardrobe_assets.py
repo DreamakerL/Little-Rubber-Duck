@@ -1,0 +1,1395 @@
+"""Generate 18 layered PNG/GIF wardrobe assets, mobile sprite sheets, PWA icons, and QA sheet."""
+import math
+import shutil
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageSequence
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CODE_ASSETS = REPO_ROOT / "code" / "assets"
+SRC_GIF = Path(r"C:\Users\30591\Downloads\bird-dance.gif")
+
+OUT_PNG_DIR = CODE_ASSETS / "wardrobe" / "png"
+OUT_GIF_DIR = CODE_ASSETS / "wardrobe" / "gif"
+MOBILE_ASSETS = REPO_ROOT / "mobile" / "www" / "assets"
+MOBILE_PNG_DIR = MOBILE_ASSETS / "wardrobe" / "png"
+MOBILE_SHEET_DIR = MOBILE_ASSETS / "wardrobe" / "gif_sheets"
+QA_SHEET_PATH = (
+    REPO_ROOT / ".superpowers" / "sdd" / "2026-12-30-mobile-wardrobe-ai" / "task-2-qa-sheet.png"
+)
+
+# Uniform GIF canvas transform (matches existing duck_*.gif exactly)
+CANVAS = 540
+SHIFT_X = 21
+SHIFT_Y = 44
+OUT_SIZE = 300
+GIF_SS = 2
+
+# Static PNG supersampling
+PNG_SIZE = 256
+PNG_SS = 4
+
+# Exact shared palette
+COL_YELLOW = (255, 224, 71)          # #FFE047
+COL_YELLOW_SHADE = (243, 195, 34)    # #F3C322
+COL_YELLOW_BEAK_TOP = (255, 136, 62) # #FF883E
+COL_YELLOW_BEAK_BOT = (232, 102, 34) # #E86622
+
+COL_WHITE = (255, 253, 249)          # #FFFDF9
+COL_WHITE_SHADE = (228, 234, 244)    # #E4EAF4
+COL_WHITE_BEAK_TOP = (255, 146, 56)  # #FF9238
+COL_WHITE_BEAK_BOT = (234, 106, 32)  # #EA6A20
+
+COL_BLACK = (67, 78, 99)             # #434E63
+COL_BLACK_SHADE = (46, 54, 71)       # #2E3647
+COL_BLACK_BEAK_TOP = (255, 178, 56)  # #FFB238
+COL_BLACK_BEAK_BOT = (228, 126, 26)  # #E47E1A
+COL_BLACK_HIGHLIGHT = (175, 189, 214)
+
+COL_OUTLINE = (18, 18, 18)           # #121212
+COL_SHADOW = (68, 70, 78)
+
+COAT_PALETTES = {
+    "yellow": (COL_YELLOW, COL_YELLOW_SHADE, COL_YELLOW_BEAK_TOP, COL_YELLOW_BEAK_BOT),
+    "white": (COL_WHITE, COL_WHITE_SHADE, COL_WHITE_BEAK_TOP, COL_WHITE_BEAK_BOT),
+    "black": (COL_BLACK, COL_BLACK_SHADE, COL_BLACK_BEAK_TOP, COL_BLACK_BEAK_BOT),
+}
+
+# Verified 12-frame landmarks in original 498x498 bird-dance.gif coordinates
+LANDMARKS = [
+    dict(le=(303, 81), re=(355, 107), crown=(306, 53, 15, 1.00),
+         neck=(252, 158, 351, 166, 22), sg=(323, 92, 20, 86, 33, 0.70),
+         blush=((278, 105), (344, 125))),
+    dict(le=(305, 79), re=(356, 106), crown=(308, 54, 15, 1.00),
+         neck=(248, 158, 350, 167, 22), sg=(324, 90, 20, 86, 33, 0.70),
+         blush=((279, 104), (345, 124))),
+    dict(le=(305, 81), re=(354, 108), crown=(306, 55, 15, 1.00),
+         neck=(247, 158, 349, 167, 22), sg=(323, 92, 20, 86, 33, 0.70),
+         blush=((278, 106), (343, 126))),
+    dict(le=(307, 80), re=(353, 111), crown=(306, 52, 17, 1.00),
+         neck=(242, 158, 346, 167, 22), sg=(323, 93, 21, 85, 33, 0.72),
+         blush=((278, 105), (343, 127))),
+    dict(le=(287, 75), re=(340, 102), crown=(292, 48, 14, 1.00),
+         neck=(232, 156, 337, 166, 22), sg=(308, 87, 19, 89, 33, 0.55),
+         blush=((263, 99), (331, 121))),
+    dict(le=(233, 76), re=(293, 76), crown=(258, 38, 0, 1.02),
+         neck=(203, 152, 301, 154, 21), sg=(262, 76, 0, 100, 33, 0.0),
+         blush=((216, 104), (298, 104))),
+    dict(le=(201, 82), re=(261, 77), crown=(225, 45, -6, 1.02),
+         neck=(187, 154, 283, 155, 21), sg=(230, 80, -6, 100, 33, -0.15),
+         blush=((188, 110), (269, 103))),
+    dict(le=(164, 104), re=(225, 84), crown=(187, 58, -18, 1.00),
+         neck=(156, 165, 255, 158, 21), sg=(193, 94, -18, 98, 33, -0.35),
+         blush=((158, 130), (235, 107))),
+    dict(le=(163, 106), re=(223, 83), crown=(184, 60, -19, 1.00),
+         neck=(154, 166, 255, 159, 21), sg=(191, 95, -19, 96, 33, -0.35),
+         blush=((157, 132), (233, 107))),
+    dict(le=(162, 107), re=(227, 82), crown=(190, 59, -19, 1.00),
+         neck=(159, 166, 262, 158, 21), sg=(193, 95, -20, 98, 33, -0.32),
+         blush=((158, 133), (238, 106))),
+    dict(le=(195, 92), re=(265, 77), crown=(223, 51, -11, 1.02),
+         neck=(188, 158, 288, 154, 21), sg=(229, 85, -12, 102, 33, -0.12),
+         blush=((186, 118), (271, 103))),
+    dict(le=(225, 81), re=(290, 75), crown=(253, 42, -5, 1.02),
+         neck=(206, 154, 305, 153, 21), sg=(257, 78, -5, 102, 33, 0.0),
+         blush=((212, 108), (294, 102))),
+]
+
+
+# ---------------------------------------------------------------------------
+# Shared geometry & clean downsampling helpers
+# ---------------------------------------------------------------------------
+
+def rot_pts(pts, cx, cy, deg):
+    rad = math.radians(deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    return [
+        (cx + (x - cx) * ca - (y - cy) * sa, cy + (x - cx) * sa + (y - cy) * ca)
+        for x, y in pts
+    ]
+
+
+def quad_bezier(p0, p1, p2, steps=24):
+    pts = []
+    for i in range(steps + 1):
+        t = i / steps
+        x = (1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * p2[0]
+        y = (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * p2[1]
+        pts.append((x, y))
+    return pts
+
+
+def bezier_point_and_angle(p0, p1, p2, t):
+    x = (1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * p2[0]
+    y = (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * p2[1]
+    dx = 2 * (1 - t) * (p1[0] - p0[0]) + 2 * t * (p2[0] - p1[0])
+    dy = 2 * (1 - t) * (p1[1] - p0[1]) + 2 * t * (p2[1] - p1[1])
+    return x, y, math.degrees(math.atan2(dy, dx))
+
+
+def stroke_closed_poly(d: ImageDraw.ImageDraw, pts, ow: float, col=(18, 18, 18, 255)):
+    w = max(1, int(round(ow)))
+    r = w / 2.0
+    for i in range(len(pts)):
+        p1, p2 = pts[i], pts[(i + 1) % len(pts)]
+        d.line([p1, p2], fill=col, width=w)
+        d.ellipse([p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r], fill=col)
+
+
+def stroke_polyline(d: ImageDraw.ImageDraw, pts, ow: float, col=(18, 18, 18, 255)):
+    w = max(1, int(round(ow)))
+    r = w / 2.0
+    d.line(pts, fill=col, width=w, joint="curve")
+    for p in (pts[0], pts[-1]):
+        d.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=col)
+
+
+def premul_downscale_rgba(img_rgba: Image.Image, target_size: tuple[int, int]) -> np.ndarray:
+    """Premultiplied alpha downscale producing clean un-premultiplied RGBA uint8 with zero halo."""
+    arr = np.array(img_rgba, dtype=np.float32)
+    alpha = arr[:, :, 3:4] / 255.0
+    premul_rgb = arr[:, :, :3] * alpha
+    tw, th = target_size
+    rgb_sm = cv2.resize(premul_rgb, (tw, th), interpolation=cv2.INTER_AREA)
+    a_sm = cv2.resize(alpha[:, :, 0], (tw, th), interpolation=cv2.INTER_AREA)
+
+    out = np.zeros((th, tw, 4), dtype=np.uint8)
+    valid = a_sm > 0.004
+    safe_a = np.where(valid, np.maximum(a_sm, 0.004), 1.0)
+    out[valid, :3] = np.clip(rgb_sm[valid] / safe_a[valid, None], 0, 255).astype(np.uint8)
+    out[:, :, 3] = np.clip(a_sm * 255.0, 0, 255).astype(np.uint8)
+    return out
+
+
+def downscale_pair_for_gif_and_sheet(img_rgba: Image.Image) -> tuple[Image.Image, Image.Image]:
+    """Produce frame-locked (GIF paletted frame, RGBA sprite sheet frame) from the same 540x540 frame."""
+    rgba_arr = premul_downscale_rgba(img_rgba, (OUT_SIZE, OUT_SIZE))
+    sheet_frame = Image.fromarray(rgba_arr, "RGBA")
+
+    # Threshold matches >= 122 / 255 (0.478) used for smooth frame-locked sprite alpha
+    opaque = rgba_arr[:, :, 3] >= 122
+    out_rgb = np.zeros((OUT_SIZE, OUT_SIZE, 3), dtype=np.uint8)
+    out_rgb[opaque] = rgba_arr[opaque, :3]
+
+    # Quantize ONLY opaque colors into 254 palette slots (avoid transparent black dominating palette)
+    opaque_pixels = out_rgb[opaque]
+    if len(opaque_pixels) == 0:
+        out_p = Image.fromarray(np.zeros((OUT_SIZE, OUT_SIZE), dtype=np.uint8), "P")
+        out_p.putpalette([255, 0, 255] + [0] * (255 * 3))
+        out_p.info["transparency"] = 0
+        return out_p, sheet_frame
+
+    # Pack opaque pixels into a compact 2D strip so FASTOCTREE ignores transparent background
+    n_px = len(opaque_pixels)
+    strip = Image.fromarray(opaque_pixels.reshape((1, n_px, 3)), "RGB")
+    q_strip = strip.quantize(colors=254, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    pal = q_strip.getpalette()
+    idx_flat = np.array(q_strip, dtype=np.uint8).reshape((n_px,))
+
+    new_idx = np.zeros((OUT_SIZE, OUT_SIZE), dtype=np.uint8)
+    new_idx[opaque] = idx_flat + 1
+    new_pal = [255, 0, 255] + pal[: 255 * 3]
+
+    out_p = Image.fromarray(new_idx, "P")
+    out_p.putpalette(new_pal)
+    out_p.info["transparency"] = 0
+    return out_p, sheet_frame
+
+
+def save_gif_and_sheet(frames_rgba, gif_path: Path, sheet_path: Path, duration=50):
+    p_frames = []
+    sheet = Image.new("RGBA", (OUT_SIZE * len(frames_rgba), OUT_SIZE), (0, 0, 0, 0))
+    for i, fr in enumerate(frames_rgba):
+        pf, sf = downscale_pair_for_gif_and_sheet(fr)
+        p_frames.append(pf)
+        sheet.paste(sf, (i * OUT_SIZE, 0))
+
+    p_frames[0].save(
+        gif_path,
+        save_all=True,
+        append_images=p_frames[1:],
+        duration=duration,
+        loop=0,
+        transparency=0,
+        disposal=2,
+        optimize=False,
+    )
+    sheet.save(sheet_path, "PNG", optimize=True)
+
+
+# ---------------------------------------------------------------------------
+# Reusable vector accessory drawers (parameterized by canvas scale & anchor)
+# ---------------------------------------------------------------------------
+
+def draw_star(d: ImageDraw.ImageDraw, cx, cy, outer_r, inner_r, fill, outline=None, ow=2):
+    pts = []
+    for i in range(8):
+        ang = i * math.pi / 4.0 - math.pi / 2.0
+        r = outer_r if i % 2 == 0 else inner_r
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    d.polygon(pts, fill=fill)
+    if outline:
+        stroke_closed_poly(d, pts, ow, outline)
+
+
+def render_crown(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow):
+    pts_local = [
+        (-34 * S, 6 * S),
+        (-42 * S, -36 * S),
+        (-16 * S, -16 * S),
+        (0 * S, -48 * S),
+        (16 * S, -16 * S),
+        (42 * S, -36 * S),
+        (34 * S, 6 * S),
+    ]
+    pts = rot_pts([(cx + x, cy + y) for x, y in pts_local], cx, cy, deg)
+    d.polygon(pts, fill=(255, 212, 59, 255))
+    band_local = [
+        (-35 * S, 6 * S),
+        (-37 * S, -6 * S),
+        (37 * S, -6 * S),
+        (35 * S, 6 * S),
+    ]
+    d.polygon(rot_pts([(cx + x, cy + y) for x, y in band_local], cx, cy, deg), fill=(242, 178, 28, 255))
+    stroke_closed_poly(d, pts, ow)
+    gems = [
+        (-21 * S, -11 * S, (66, 165, 245, 255), 5.2 * S),
+        (0 * S, -15 * S, (239, 71, 111, 255), 6.2 * S),
+        (21 * S, -11 * S, (66, 165, 245, 255), 5.2 * S),
+    ]
+    for gx, gy, gcol, gr in gems:
+        px, py = rot_pts([(cx + gx, cy + gy)], cx, cy, deg)[0]
+        d.ellipse([px - gr, py - gr, px + gr, py + gr], fill=gcol)
+
+
+def render_beanie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, pom_bob=0.0):
+    """Cozy coral-red knit beanie with sky-teal folded cuff and cream pom-pom."""
+    # 1. Pom-pom sitting on top of dome
+    p_x, p_y = rot_pts([(cx, cy - 60 * S + pom_bob * S)], cx, cy, deg)[0]
+    pr = 16.5 * S
+    d.ellipse([p_x - pr, p_y - pr, p_x + pr, p_y + pr], fill=(248, 232, 200, 255))
+    # Subtle warm shade crescent on lower right of pom-pom
+    sh_x, sh_y = rot_pts([(cx + 3 * S, cy - 57 * S + pom_bob * S)], cx, cy, deg)[0]
+    d.ellipse([sh_x - pr * 0.72, sh_y - pr * 0.72, sh_x + pr * 0.72, sh_y + pr * 0.72],
+              fill=(232, 210, 172, 255))
+    pom_ring = [
+        (p_x + pr * math.cos(a), p_y + pr * math.sin(a))
+        for a in np.linspace(0, math.tau, 28, endpoint=False)
+    ]
+    stroke_closed_poly(d, pom_ring, ow * 0.92)
+
+    # 2. Dome (soft half-oval hugging head curve)
+    dome_local = []
+    for k in range(25):
+        a = math.pi + math.pi * (k / 24.0)  # left (-56) over top (-50) to right (+56)
+        rx, ry = 56 * S, 48 * S
+        dome_local.append((cx + rx * math.cos(a), cy - 4 * S + ry * math.sin(a)))
+    dome_pts = rot_pts(dome_local, cx, cy, deg)
+    d.polygon(dome_pts, fill=(235, 92, 84, 255))
+
+    # Darker knit right-side shadow band
+    shade_local = [
+        (cx + 16 * S, cy - 49 * S),
+        (cx + 32 * S, cy - 40 * S),
+        (cx + 46 * S, cy - 26 * S),
+        (cx + 55 * S, cy - 4 * S),
+        (cx + 30 * S, cy - 4 * S),
+        (cx + 26 * S, cy - 26 * S),
+    ]
+    d.polygon(rot_pts(shade_local, cx, cy, deg), fill=(204, 66, 60, 255))
+
+    # Cozy vertical knit ribs
+    for rx_off in (-30, -10, 10, 30):
+        rib = rot_pts([
+            (cx + rx_off * S, cy - 4 * S),
+            (cx + rx_off * 0.78 * S, cy - 34 * S),
+            (cx + rx_off * 0.45 * S, cy - 47 * S),
+        ], cx, cy, deg)
+        d.line(rib, fill=(182, 52, 48, 255), width=max(1, int(round(3.8 * S))), joint="curve")
+
+    stroke_closed_poly(d, dome_pts, ow)
+
+    # 3. Folded cuff band (sky-teal with bold outline, pops on yellow/white/black!)
+    top_cuff = [(-62 * S, -10 * S), (0, -14 * S), (62 * S, -10 * S)]
+    bot_cuff = [(64 * S, 10 * S), (0, 6 * S), (-64 * S, 10 * S)]
+    cuff_poly = rot_pts([(cx + x, cy + y) for x, y in (top_cuff + bot_cuff)], cx, cy, deg)
+    d.polygon(cuff_poly, fill=(64, 178, 174, 255))
+    # Lower cuff shade
+    cuff_shade = [(-63 * S, 2 * S), (0, -2 * S), (63 * S, 2 * S), (64 * S, 10 * S), (0, 6 * S), (-64 * S, 10 * S)]
+    d.polygon(rot_pts([(cx + x, cy + y) for x, y in cuff_shade], cx, cy, deg), fill=(44, 146, 144, 255))
+    # Subtle rib ticks on cuff
+    for tx in range(-48, 52, 16):
+        p1, p2 = rot_pts([(cx + tx * S, cy - 10 * S), (cx + tx * S, cy + 7 * S)], cx, cy, deg)
+        d.line([p1, p2], fill=(34, 118, 118, 255), width=max(1, int(round(3.0 * S))))
+    stroke_closed_poly(d, cuff_poly, ow)
+
+
+def render_sprout(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, sway=0.0):
+    """Adorable bright green two-leaf sprout perched on top of head."""
+    # Stem curving softly up
+    s0 = (cx, cy + 4 * S)
+    s1 = (cx - 2 * S + sway * 0.4 * S, cy - 22 * S)
+    s2 = (cx + 1 * S + sway * S, cy - 38 * S)
+    stem = rot_pts(quad_bezier(s0, s1, s2, 16), cx, cy, deg)
+    stroke_polyline(d, stem, ow * 1.45, (18, 18, 18, 255))
+    stroke_polyline(d, stem, ow * 0.65, (61, 161, 70, 255))
+
+    tip_x, tip_y = stem[-1]
+
+    def draw_leaf(side: int, tilt_extra: float):
+        # Teardrop leaf sprouting outward from stem tip
+        ang = deg + tilt_extra
+        pts_l = []
+        for k in range(28):
+            t = k / 28.0 * math.tau
+            lx = side * (22 * S + 20 * S * math.cos(t))
+            ly = 11 * S * math.sin(t) * (0.72 + 0.28 * math.cos(t))
+            pts_l.append((tip_x + lx, tip_y - 4 * S + ly))
+        pts_l = rot_pts(pts_l, tip_x, tip_y, ang)
+        d.polygon(pts_l, fill=(88, 201, 90, 255))
+        # Lower darker shade wedge
+        shade_l = []
+        for k in range(15):
+            t = math.pi * (k / 14.0)
+            lx = side * (22 * S + 19 * S * math.cos(t))
+            ly = 10 * S * math.sin(t) * (0.72 + 0.28 * math.cos(t))
+            shade_l.append((tip_x + lx, tip_y - 3 * S + ly))
+        shade_l.append((tip_x + side * 4 * S, tip_y - 3 * S))
+        d.polygon(rot_pts(shade_l, tip_x, tip_y, ang), fill=(61, 161, 70, 255))
+        # Crisp mid-vein highlight
+        v1, v2 = rot_pts([(tip_x + side * 8 * S, tip_y - 4 * S),
+                          (tip_x + side * 28 * S, tip_y - 6 * S)], tip_x, tip_y, ang)
+        d.line([v1, v2], fill=(165, 240, 148, 255), width=max(1, int(round(3.0 * S))))
+        stroke_closed_poly(d, pts_l, ow * 0.92)
+
+    draw_leaf(-1, -24 + sway * 1.4)
+    draw_leaf(+1, +20 + sway * 1.4)
+
+
+def render_halo(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, bob=0.0):
+    """Floating golden angel halo ring with transparent center and tiny sparkles."""
+    hy = cy - 30 * S + bob * S
+    hx = cx
+    rx_out, ry_out = 48 * S, 16.5 * S
+    rx_in, ry_in = 33 * S, 8.5 * S
+
+    # Build ring using a thick stroked ellipse polygon (keeps center 100% transparent!)
+    outer_pts = rot_pts(
+        [(hx + rx_out * math.cos(a), hy + ry_out * math.sin(a)) for a in np.linspace(0, math.tau, 48, endpoint=False)],
+        hx, hy, deg,
+    )
+    mid_pts = rot_pts(
+        [(hx + ((rx_out + rx_in) * 0.5) * math.cos(a), hy + ((ry_out + ry_in) * 0.5) * math.sin(a))
+         for a in np.linspace(0, math.tau, 48, endpoint=False)],
+        hx, hy, deg,
+    )
+    # Render onto a sub-mask so hollow ring is super crisp with dark outline + golden fill + shade
+    ring_w = max(2, int(round(14.5 * S)))
+    outline_w = int(round(ring_w + ow * 1.85))
+    # Use closed polyline trick: append first two points so PIL joint closes cleanly
+    closed_mid = mid_pts + [mid_pts[0], mid_pts[1]]
+    d.line(closed_mid, fill=(18, 18, 18, 255), width=outline_w, joint="curve")
+    d.line(closed_mid, fill=(255, 184, 28, 255), width=ring_w, joint="curve")
+    # Bright golden upper highlight arc
+    hi_pts = rot_pts(
+        [(hx + ((rx_out + rx_in) * 0.5) * math.cos(a), hy + ((ry_out + ry_in) * 0.5) * math.sin(a) - 1.5 * S)
+         for a in np.linspace(math.pi * 1.05, math.pi * 1.95, 24)],
+        hx, hy, deg,
+    )
+    d.line(hi_pts, fill=(255, 232, 108, 255), width=max(1, int(round(ring_w * 0.55))), joint="curve")
+
+    # Small golden sparkle stars beside halo
+    for sx_o, sy_o, sr in ((-56 * S, -6 * S, 8.5 * S), (58 * S, -2 * S, 7.0 * S)):
+        sx, sy = rot_pts([(hx + sx_o, hy + sy_o)], hx, hy, deg)[0]
+        draw_star(d, sx, sy, sr, sr * 0.32, (255, 232, 108, 255), (18, 18, 18, 255), ow * 0.55)
+
+
+def render_sunglasses(d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw, sc):
+    """Chunky cartoon black wayfarer sunglasses matching duck_sunglasses.png."""
+    W = total_w * sc
+    H = lens_h * sc
+    bridge = 10 * sc
+    half = (W - bridge) / 2.0
+    lw = half * (1.0 + 0.14 * yaw)
+    rw = half * (1.0 - 0.16 * yaw)
+    lx0 = cx - bridge / 2 - lw
+    lx1 = cx - bridge / 2
+    rx0 = cx + bridge / 2
+    rx1 = cx + bridge / 2 + rw
+
+    def lens_poly(x0, x1, h_top, h_bot, inset_bot=0.14):
+        w = x1 - x0
+        return rot_pts([
+            (x0, cy - h_top),
+            (x1, cy - h_top),
+            (x1 - w * inset_bot, cy + h_bot),
+            (x0 + w * inset_bot, cy + h_bot),
+        ], cx, cy, deg)
+
+    if yaw > 0.25:
+        arm_pts = rot_pts([
+            (lx0 + 2 * sc, cy - H * 0.44),
+            (lx0 - 18 * sc, cy - H * 0.34),
+            (lx0 - 25 * sc, cy - H * 0.02),
+            (lx0 - 16 * sc, cy + H * 0.06),
+            (lx0 - 12 * sc, cy - H * 0.14),
+            (lx0 + 2 * sc, cy - H * 0.16),
+        ], cx, cy, deg)
+        d.polygon(arm_pts, fill=(18, 20, 26, 255))
+    elif yaw < -0.25:
+        arm_pts = rot_pts([
+            (rx1 - 2 * sc, cy - H * 0.44),
+            (rx1 + 22 * sc, cy - H * 0.32),
+            (rx1 + 32 * sc, cy + H * 0.06),
+            (rx1 + 21 * sc, cy + H * 0.12),
+            (rx1 + 16 * sc, cy - H * 0.10),
+            (rx1 - 2 * sc, cy - H * 0.16),
+        ], cx, cy, deg)
+        d.polygon(arm_pts, fill=(18, 20, 26, 255))
+    else:
+        for s_pts in [
+            [(lx0 + 2 * sc, cy - H * 0.44), (lx0 - 7 * sc, cy - H * 0.36),
+             (lx0 - 6 * sc, cy - H * 0.14), (lx0 + 2 * sc, cy - H * 0.16)],
+            [(rx1 - 2 * sc, cy - H * 0.44), (rx1 + 7 * sc, cy - H * 0.36),
+             (rx1 + 6 * sc, cy - H * 0.14), (rx1 - 2 * sc, cy - H * 0.16)],
+        ]:
+            d.polygon(rot_pts(s_pts, cx, cy, deg), fill=(18, 20, 26, 255))
+
+    bar = rot_pts([
+        (lx0 - 4 * sc, cy - H * 0.56),
+        (rx1 + 4 * sc, cy - H * 0.56),
+        (rx1 + 3 * sc, cy - H * 0.18),
+        (lx0 - 3 * sc, cy - H * 0.18),
+    ], cx, cy, deg)
+    d.polygon(bar, fill=(16, 18, 24, 255))
+
+    pad = 5.5 * sc
+    for x0, x1 in ((lx0, lx1), (rx0, rx1)):
+        d.polygon(lens_poly(x0 - pad, x1 + pad, H * 0.54 + pad * 0.6, H * 0.52 + pad, 0.16),
+                  fill=(16, 18, 24, 255))
+        d.polygon(lens_poly(x0, x1, H * 0.44, H * 0.44, 0.15), fill=(32, 37, 46, 255))
+
+        w_l = x1 - x0
+        for off, sw in ((0.26, 0.15), (0.52, 0.08)):
+            sx = x0 + w_l * off
+            stripe = rot_pts([
+                (sx + w_l * 0.10, cy - H * 0.36),
+                (sx + w_l * (0.10 + sw), cy - H * 0.36),
+                (sx - w_l * 0.08, cy + H * 0.36),
+                (sx - w_l * (0.08 + sw), cy + H * 0.36),
+            ], cx, cy, deg)
+            d.polygon(stripe, fill=(215, 224, 236, 255))
+
+        rx_dot = x0 + 2 * sc if x0 == lx0 else x1 - 2 * sc
+        dx_d, dy_d = rot_pts([(rx_dot, cy - H * 0.39)], cx, cy, deg)[0]
+        r_dot = 2.6 * sc
+        d.ellipse([dx_d - r_dot, dy_d - r_dot, dx_d + r_dot, dy_d + r_dot], fill=(205, 215, 228, 255))
+
+
+def render_round_glasses(d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw, sc):
+    """Scholar round thin-gold/dark-rimmed glasses with translucent lens tint and diagonal shine."""
+    W = total_w * sc
+    bridge = 14 * sc
+    half = (W - bridge) / 2.0
+    rx_l = half * 0.56 * (1.0 + 0.12 * yaw)
+    rx_r = half * 0.56 * (1.0 - 0.12 * yaw)
+    ry = lens_h * 0.58 * sc
+
+    clx = cx - bridge * 0.5 - rx_l
+    crx = cx + bridge * 0.5 + rx_r
+
+    # Side temple arm hugging head contour snugly
+    if yaw > 0.25:
+        arm = rot_pts([(clx - rx_l, cy - 2 * sc), (clx - rx_l - 15 * sc, cy - 1 * sc)], cx, cy, deg)
+        stroke_polyline(d, arm, 5.2 * sc, (44, 49, 66, 255))
+    elif yaw < -0.25:
+        arm = rot_pts([(crx + rx_r, cy - 2 * sc), (crx + rx_r + 16 * sc, cy + 4 * sc)], cx, cy, deg)
+        stroke_polyline(d, arm, 5.2 * sc, (44, 49, 66, 255))
+
+    # Curved nose bridge
+    b_pts = rot_pts(
+        quad_bezier((clx + rx_l - 1 * sc, cy - 2 * sc), (cx, cy - 10 * sc), (crx - rx_r + 1 * sc, cy - 2 * sc), 12),
+        cx, cy, deg,
+    )
+    stroke_polyline(d, b_pts, 6.2 * sc, (18, 18, 18, 255))
+    stroke_polyline(d, b_pts, 3.0 * sc, (201, 151, 44, 255))
+
+    for lx, rx_i in ((clx, rx_l), (crx, rx_r)):
+        ring = rot_pts(
+            [(lx + rx_i * math.cos(a), cy + ry * math.sin(a)) for a in np.linspace(0, math.tau, 36, endpoint=False)],
+            cx, cy, deg,
+        )
+        # Translucent sky-blue lens tint (shows cute eyes cleanly!)
+        d.polygon(ring, fill=(195, 230, 255, 95))
+        # Crisp diagonal glassy silver-ice shine (avoids >235 pure-white edge artifact on transparent GIF lenses)
+        shine = rot_pts([
+            (lx - rx_i * 0.42, cy + ry * 0.36),
+            (lx - rx_i * 0.14, cy - ry * 0.42),
+            (lx + rx_i * 0.08, cy - ry * 0.42),
+            (lx - rx_i * 0.22, cy + ry * 0.36),
+        ], cx, cy, deg)
+        d.polygon(shine, fill=(212, 230, 248, 190))
+        # Outer dark rim + inner gold rim (crisp on yellow, white, AND black coats!)
+        closed = ring + [ring[0], ring[1]]
+        d.line(closed, fill=(28, 32, 44, 255), width=max(2, int(round(6.8 * sc))), joint="curve")
+        d.line(closed, fill=(208, 160, 52, 255), width=max(1, int(round(3.0 * sc))), joint="curve")
+
+
+def render_pixel_shades(d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw, sc):
+    """Iconic 8-bit 'Deal With It' black pixel sunglasses with crisp white stepped glints."""
+    # Grid: 22 cols x 7 rows (0 = empty, 1 = black frame, 2 = white glint)
+    grid = [
+        "1111111111111111111111",
+        "1122111111111122111111",
+        "1112211111111112211111",
+        "1111221111001111221111",
+        "0111111110000111111110",
+        "0011111100000011111100",
+        "0001111000000001111000",
+    ]
+    rows = len(grid)
+    cols = len(grid[0])
+    pw = (total_w * 1.12 * sc) / cols
+    ph = (lens_h * 1.10 * sc) / rows
+    x0 = cx - (cols * pw) / 2.0
+    y0 = cy - (rows * ph) / 2.0
+
+    # Pixel side arm on visible profile side
+    arm_cells = []
+    if yaw > 0.25:
+        arm_cells = [(-1, 0), (-2, 0), (-3, 0), (-4, 1), (-5, 1)]
+    elif yaw < -0.25:
+        arm_cells = [(cols, 0), (cols + 1, 0), (cols + 2, 0), (cols + 3, 1), (cols + 4, 1)]
+    for gc, gr in arm_cells:
+        rx0, ry0 = x0 + gc * pw, y0 + gr * ph
+        pts = rot_pts([(rx0, ry0), (rx0 + pw + 0.5, ry0), (rx0 + pw + 0.5, ry0 + ph + 0.5), (rx0, ry0 + ph + 0.5)],
+                      cx, cy, deg)
+        d.polygon(pts, fill=(16, 18, 22, 255))
+
+    # Slight 3/4 horizontal scaling per side
+    for gr, line in enumerate(grid):
+        for gc, ch in enumerate(line):
+            if ch == "0":
+                continue
+            rx0, ry0 = x0 + gc * pw, y0 + gr * ph
+            pts = rot_pts([
+                (rx0, ry0),
+                (rx0 + pw + 0.6, ry0),
+                (rx0 + pw + 0.6, ry0 + ph + 0.6),
+                (rx0, ry0 + ph + 0.6),
+            ], cx, cy, deg)
+            col = (16, 18, 22, 255) if ch == "1" else (240, 244, 248, 255)
+            d.polygon(pts, fill=col)
+
+
+def render_blush(d: ImageDraw.ImageDraw, cheeks, deg, rw, rh, S):
+    """Cute rosy-pink oval cheeks with 3 tiny blush hash lines each."""
+    for bx, by in cheeks:
+        oval = rot_pts(
+            [(bx + rw * S * math.cos(a), by + rh * S * math.sin(a)) for a in np.linspace(0, math.tau, 28, endpoint=False)],
+            bx, by, deg,
+        )
+        d.polygon(oval, fill=(255, 126, 142, 185))
+        for off in (-0.42, 0.0, 0.42):
+            sx = bx + off * rw * S
+            p1, p2 = rot_pts(
+                [(sx - 2.0 * S, by + rh * 0.45 * S), (sx + 2.0 * S, by - rh * 0.45 * S)],
+                bx, by, deg,
+            )
+            stroke_polyline(d, [p1, p2], max(1.0, 2.2 * S), (235, 86, 112, 215))
+
+
+def render_scarf(d: ImageDraw.ImageDraw, p0, p1, p2, band_h, ow, S, t_tail=0.44, sway=0.0):
+    """Cozy red scarf wrapping neck curve with front hanging tail and cream stripe."""
+    dx, dy = p2[0] - p0[0], p2[1] - p0[1]
+    L = max(1e-3, math.hypot(dx, dy))
+    ux, uy = dx / L, dy / L
+    p0 = (p0[0] - ux * 6 * S, p0[1] - uy * 6 * S)
+    p2 = (p2[0] + ux * 6 * S, p2[1] + uy * 6 * S)
+    mid_pts = quad_bezier(p0, p1, p2, 22)
+    top_pts = [(x, y - band_h * 0.45) for x, y in mid_pts]
+    bot_pts = [(x, y + band_h * 0.55) for x, y in mid_pts]
+
+    tx, ty, _ = bezier_point_and_angle(p0, p1, p2, t_tail)
+    ty += 4 * S
+    tw, th = 28 * S, 58 * S
+    tail_poly = [
+        (tx - tw * 0.48, ty),
+        (tx + tw * 0.48, ty),
+        (tx + tw * 0.58 + sway, ty + th),
+        (tx - tw * 0.46 + sway, ty + th + 3 * S),
+    ]
+    d.polygon(tail_poly, fill=(224, 62, 62, 255))
+    d.polygon([
+        (tx + tw * 0.22, ty),
+        (tx + tw * 0.48, ty),
+        (tx + tw * 0.58 + sway, ty + th),
+        (tx + tw * 0.30 + sway, ty + th),
+    ], fill=(190, 42, 46, 255))
+    st_y0, st_y1 = 0.72, 0.84
+    d.polygon([
+        (tx - tw * 0.46 + sway * st_y0, ty + th * st_y0),
+        (tx + tw * 0.54 + sway * st_y0, ty + th * st_y0 - 2 * S),
+        (tx + tw * 0.56 + sway * st_y1, ty + th * st_y1 - 2 * S),
+        (tx - tw * 0.46 + sway * st_y1, ty + th * st_y1),
+    ], fill=(255, 240, 198, 255))
+    stroke_closed_poly(d, tail_poly, ow)
+
+    band_poly = top_pts + list(reversed(bot_pts))
+    d.polygon(band_poly, fill=(224, 62, 62, 255))
+    shade_top = [(p[0], p[1] + band_h * 0.65) for p in top_pts]
+    d.polygon(shade_top + list(reversed(bot_pts)), fill=(192, 42, 46, 255))
+    stroke_polyline(d, top_pts, ow)
+    stroke_polyline(d, bot_pts, ow)
+    for ep in ((top_pts[0], bot_pts[0]), (top_pts[-1], bot_pts[-1])):
+        stroke_polyline(d, list(ep), ow)
+
+
+def render_bowtie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow):
+    """Dapper crimson cartoon bowtie with center knot."""
+    for side in (-1, 1):
+        wing = rot_pts([
+            (cx, cy),
+            (cx + side * 34 * S, cy - 20 * S),
+            (cx + side * 37 * S, cy - 6 * S),
+            (cx + side * 37 * S, cy + 6 * S),
+            (cx + side * 34 * S, cy + 20 * S),
+        ], cx, cy, deg)
+        d.polygon(wing, fill=(224, 62, 62, 255))
+        # Lower shadow fold
+        wing_sh = rot_pts([
+            (cx, cy + 2 * S),
+            (cx + side * 36 * S, cy + 4 * S),
+            (cx + side * 34 * S, cy + 20 * S),
+        ], cx, cy, deg)
+        d.polygon(wing_sh, fill=(188, 38, 44, 255))
+        stroke_closed_poly(d, wing, ow)
+        # Inner crease line
+        c1, c2 = rot_pts([(cx + side * 10 * S, cy), (cx + side * 24 * S, cy - 4 * S)], cx, cy, deg)
+        stroke_polyline(d, [c1, c2], ow * 0.48)
+
+    kr = 11 * S
+    knot = rot_pts([
+        (cx - kr * 0.9, cy - kr * 1.05),
+        (cx + kr * 0.9, cy - kr * 1.05),
+        (cx + kr, cy + kr * 1.05),
+        (cx - kr, cy + kr * 1.05),
+    ], cx, cy, deg)
+    d.polygon(knot, fill=(238, 78, 78, 255))
+    stroke_closed_poly(d, knot, ow)
+
+
+def render_necktie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, sway=0.0):
+    """Crisp navy-blue striped college/office necktie with knot."""
+    # Hanging blade
+    blade = rot_pts([
+        (cx - 10 * S, cy + 6 * S),
+        (cx + 10 * S, cy + 6 * S),
+        (cx + 17 * S + sway, cy + 62 * S),
+        (cx + sway * 1.15, cy + 80 * S),
+        (cx - 17 * S + sway, cy + 62 * S),
+    ], cx, cy, deg)
+    d.polygon(blade, fill=(59, 102, 176, 255))
+
+    # Diagonal sky-blue stripes clipped cleanly by constructing stripe segments inside blade width
+    def blade_half_w(y_off):
+        if y_off <= 62 * S:
+            return 10 * S + (y_off - 6 * S) / (56 * S) * 7 * S
+        return max(0.0, 17 * S * (1.0 - (y_off - 62 * S) / (18 * S)))
+
+    for sy0 in (18 * S, 36 * S, 54 * S):
+        sy1 = sy0 + 7 * S
+        t0, t1 = sy0 / (70 * S), sy1 / (70 * S)
+        w0, w1 = blade_half_w(sy0), blade_half_w(sy1 + 3 * S)
+        st = rot_pts([
+            (cx - w0 + sway * t0, cy + sy0 + 3 * S),
+            (cx + w0 + sway * t0, cy + sy0 - 4 * S),
+            (cx + w1 + sway * t1, cy + sy1 - 4 * S),
+            (cx - w1 + sway * t1, cy + sy1 + 3 * S),
+        ], cx, cy, deg)
+        d.polygon(st, fill=(126, 168, 240, 255))
+
+    stroke_closed_poly(d, blade, ow)
+
+    # Top knot
+    knot = rot_pts([
+        (cx - 13 * S, cy - 8 * S),
+        (cx + 13 * S, cy - 8 * S),
+        (cx + 9 * S, cy + 10 * S),
+        (cx - 9 * S, cy + 10 * S),
+    ], cx, cy, deg)
+    d.polygon(knot, fill=(46, 84, 152, 255))
+    stroke_closed_poly(d, knot, ow)
+
+
+def render_bell_collar(d: ImageDraw.ImageDraw, p0, p1, p2, band_h, ow, S, t_bell=0.5, sway=0.0):
+    """Cozy red collar strap across the neck with gleaming golden bell at front."""
+    mid_pts = quad_bezier(p0, p1, p2, 22)
+    top_pts = [(x, y - band_h * 0.48) for x, y in mid_pts]
+    bot_pts = [(x, y + band_h * 0.52) for x, y in mid_pts]
+    band_poly = top_pts + list(reversed(bot_pts))
+    d.polygon(band_poly, fill=(224, 62, 62, 255))
+    shade_top = [(p[0], p[1] + band_h * 0.55) for p in top_pts]
+    d.polygon(shade_top + list(reversed(bot_pts)), fill=(190, 42, 46, 255))
+    stroke_polyline(d, top_pts, ow)
+    stroke_polyline(d, bot_pts, ow)
+    for ep in ((top_pts[0], bot_pts[0]), (top_pts[-1], bot_pts[-1])):
+        stroke_polyline(d, list(ep), ow)
+
+    bx, by, _ = bezier_point_and_angle(p0, p1, p2, t_bell)
+    bx += sway * 0.35
+    by += 19 * S
+    br = 18.5 * S
+
+    # Little hanging clasp loop
+    d.ellipse([bx - 5 * S, by - br - 6 * S, bx + 5 * S, by - br + 4 * S],
+              fill=(232, 178, 32, 255), outline=(18, 18, 18, 255), width=max(1, int(round(ow * 0.65))))
+
+    # Golden bell body
+    d.ellipse([bx - br, by - br, bx + br, by + br], fill=(255, 210, 63, 255))
+    # Lower crescent shade
+    d.chord([bx - br, by - br, bx + br, by + br], start=10, end=170, fill=(226, 168, 24, 255))
+    # Glossy white highlight dot
+    d.ellipse([bx - br * 0.58, by - br * 0.58, bx - br * 0.22, by - br * 0.22], fill=(255, 248, 200, 255))
+    # Horizontal band line
+    d.line([(bx - br * 0.96, by - 1 * S), (bx + br * 0.96, by - 1 * S)],
+           fill=(18, 18, 18, 255), width=max(1, int(round(ow * 0.6))))
+    # Dark keyhole slit
+    kr = 4.5 * S
+    d.ellipse([bx - kr, by + 3 * S - kr, bx + kr, by + 3 * S + kr], fill=(18, 18, 18, 255))
+    d.line([(bx, by + 3 * S), (bx, by + 13 * S)], fill=(18, 18, 18, 255), width=max(1, int(round(ow * 0.55))))
+    # Bold outer rim
+    rim = [(bx + br * math.cos(a), by + br * math.sin(a)) for a in np.linspace(0, math.tau, 32, endpoint=False)]
+    stroke_closed_poly(d, rim, ow)
+
+
+# ---------------------------------------------------------------------------
+# Static 256x256 PNG layer generation
+# ---------------------------------------------------------------------------
+
+def recolor_duck_png(src_img: Image.Image, target: str) -> Image.Image:
+    """Smooth luminance-aware recolor of duck_classic.png / duck_happy.png to white or black coat."""
+    if target == "yellow":
+        return src_img.convert("RGBA").copy()
+
+    main_col, shade_col, beak_top, beak_bot = COAT_PALETTES[target]
+    arr = np.array(src_img.convert("RGBA"), dtype=np.float32)
+    rgb = arr[:, :, :3]
+    alpha = arr[:, :, 3]
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+
+    max_c = np.maximum(np.maximum(r, g), b)
+    min_c = np.minimum(np.minimum(r, g), b)
+    delta = max_c - min_c
+
+    # Hue in degrees [0, 360)
+    hue = np.zeros_like(max_c)
+    nz = delta > 1e-3
+    rm = nz & (max_c == r)
+    gm = nz & (max_c == g)
+    bm = nz & (max_c == b)
+    hue[rm] = (60.0 * ((g[rm] - b[rm]) / delta[rm])) % 360.0
+    hue[gm] = 60.0 * ((b[gm] - r[gm]) / delta[gm] + 2.0)
+    hue[bm] = 60.0 * ((r[bm] - g[bm]) / delta[bm] + 4.0)
+
+    sat = np.where(max_c > 1e-3, delta / np.maximum(max_c, 1.0), 0.0)
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+
+    def smoothstep(edge0, edge1, x):
+        t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+
+    # 1. Yellow body & lower shade (hue ~46..50°; beak is ~21..23°; hearts ~343°; cheek ~12°)
+    w_yellow = (
+        (alpha > 0)
+        & (r > g)
+        & (g > b)
+    ).astype(np.float32)
+    w_yellow *= smoothstep(32.0, 39.0, hue) * (1.0 - smoothstep(58.0, 66.0, hue))
+    w_yellow *= smoothstep(0.08, 0.20, sat)
+
+    # Interpolate main vs shade using G/R ratio (yellow main: 0.878, yellow shade: 0.802)
+    gr = g / np.maximum(r, 1.0)
+    t_main = np.clip((gr - 0.802) / (0.878 - 0.802), 0.0, 1.0)
+    target_body = (
+        t_main[:, :, None] * np.array(main_col, dtype=np.float32)
+        + (1.0 - t_main[:, :, None]) * np.array(shade_col, dtype=np.float32)
+    )
+    # Luminance ratio preserves smooth anti-aliased edge blending into #121212 outline
+    expected_yel_lum = t_main * (0.299 * 255 + 0.587 * 224 + 0.114 * 71) + (1.0 - t_main) * (
+        0.299 * 243 + 0.587 * 195 + 0.114 * 34
+    )
+    lum_ratio = np.clip((lum - 18.0) / np.maximum(expected_yel_lum - 18.0, 1.0), 0.0, 1.0)
+    recolored_body = (
+        lum_ratio[:, :, None] * target_body
+        + (1.0 - lum_ratio[:, :, None]) * np.array(COL_OUTLINE, dtype=np.float32)
+    )
+    out_rgb = rgb * (1.0 - w_yellow[:, :, None]) + recolored_body * w_yellow[:, :, None]
+
+    # 2. Beak recolor (hue ~18..29°; keep cheek at hue ~12° untouched!)
+    w_beak = (alpha > 0).astype(np.float32)
+    w_beak *= smoothstep(16.0, 20.0, hue) * (1.0 - smoothstep(28.0, 34.0, hue))
+    w_beak *= smoothstep(0.50, 0.65, sat)
+    # Upper beak lum ~ 163 vs lower beak lum ~ 124
+    t_top = smoothstep(125.0, 158.0, lum)
+    target_beak = (
+        t_top[:, :, None] * np.array(beak_top, dtype=np.float32)
+        + (1.0 - t_top[:, :, None]) * np.array(beak_bot, dtype=np.float32)
+    )
+    expected_beak_lum = t_top * (0.299 * 255 + 0.587 * 136 + 0.114 * 62) + (1.0 - t_top) * (
+        0.299 * 222 + 0.587 * 94 + 0.114 * 24
+    )
+    b_ratio = np.clip((lum - 18.0) / np.maximum(expected_beak_lum - 18.0, 1.0), 0.0, 1.0)
+    recolored_beak = (
+        b_ratio[:, :, None] * target_beak
+        + (1.0 - b_ratio[:, :, None]) * np.array(COL_OUTLINE, dtype=np.float32)
+    )
+    out_rgb = out_rgb * (1.0 - w_beak[:, :, None]) + recolored_beak * w_beak[:, :, None]
+
+    # 3. Forehead glossy highlight on black coat -> cool blue-white sheen matching duck_midnight.png
+    if target == "black":
+        yy, xx = np.mgrid[: arr.shape[0], : arr.shape[1]]
+        in_forehead = (yy >= 44) & (yy <= 80) & (xx >= 62) & (xx <= 104)
+        w_hi = (in_forehead & (alpha > 200)).astype(np.float32) * smoothstep(236.0, 250.0, lum) * (
+            1.0 - smoothstep(0.10, 0.25, sat)
+        )
+        out_rgb = out_rgb * (1.0 - w_hi[:, :, None]) + np.array(COL_BLACK_HIGHLIGHT, dtype=np.float32) * w_hi[:, :, None]
+
+    # 4. On black happy coat, brighten the two ^ ^ happy eye arcs to warm cream matching GIF
+    if target == "black":
+        classic_ref = np.array(Image.open(CODE_ASSETS / "duck_classic.png").convert("RGBA"), dtype=np.float32)
+        src_alpha = alpha > 200
+        eroded = cv2.erode(src_alpha.astype(np.uint8), np.ones((15, 15), np.uint8), iterations=1).astype(bool)
+        yy, xx = np.mgrid[: arr.shape[0], : arr.shape[1]]
+        in_eye_zones = (
+            ((xx >= 53) & (xx <= 82) & (yy >= 75) & (yy <= 94))
+            | ((xx >= 96) & (xx <= 126) & (yy >= 79) & (yy <= 95))
+        )
+        # Identify happy eye arc pixels strictly inside face (exclude beak/outer head outline)
+        is_dark_src = (lum < 65.0) & src_alpha & in_eye_zones & eroded
+        # Verify classic image is happy-compatible (yellow or old dot-eye inside head, not head outline)
+        classic_lum = 0.299 * classic_ref[:, :, 0] + 0.587 * classic_ref[:, :, 1] + 0.114 * classic_ref[:, :, 2]
+        # Classic left outline x=50..55 is dark too, while ^ ^ arc differs from classic or sits strictly at x>=54 inside head
+        is_happy_only = (np.abs(rgb - classic_ref[:, :, :3]).max(axis=2) > 40) | (classic_lum > 150)
+        # Check if this image is actually duck_happy (has pink heart pixels above head)
+        has_hearts = int(((r > 235) & (g > 70) & (g < 120) & (b > 110) & (yy < 65)).sum()) > 100
+        if has_hearts:
+            eye_mask = is_dark_src & is_happy_only
+            if eye_mask.any():
+                # Smooth edge blending from #434E63 into warm cream (255, 245, 224)
+                w_eye = np.clip((65.0 - lum) / 45.0, 0.0, 1.0) * eye_mask.astype(np.float32)
+                out_rgb = out_rgb * (1.0 - w_eye[:, :, None]) + np.array((255, 245, 224), dtype=np.float32) * w_eye[:, :, None]
+
+    # 5. On white coat, add faint cool-grey inner forehead highlight contrast so it stays crisp
+    if target == "white":
+        yy, xx = np.mgrid[: arr.shape[0], : arr.shape[1]]
+        in_forehead = (yy >= 44) & (yy <= 80) & (xx >= 62) & (xx <= 104)
+        w_hi = (in_forehead & (alpha > 200)).astype(np.float32) * smoothstep(236.0, 250.0, lum) * (
+            1.0 - smoothstep(0.10, 0.25, sat)
+        )
+        out_rgb = out_rgb * (1.0 - w_hi[:, :, None]) + np.array((255, 255, 255), dtype=np.float32) * w_hi[:, :, None]
+
+    out = np.zeros_like(arr, dtype=np.uint8)
+    out[:, :, :3] = np.clip(out_rgb, 0, 255).astype(np.uint8)
+    out[:, :, 3] = np.clip(alpha, 0, 255).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
+def make_png_canvas():
+    img = Image.new("RGBA", (PNG_SIZE * PNG_SS, PNG_SIZE * PNG_SS), (0, 0, 0, 0))
+    return img, ImageDraw.Draw(img)
+
+
+def finish_png_layer(img: Image.Image) -> Image.Image:
+    arr = premul_downscale_rgba(img, (PNG_SIZE, PNG_SIZE))
+    return Image.fromarray(arr, "RGBA")
+
+
+def build_static_png_layers():
+    OUT_PNG_DIR.mkdir(parents=True, exist_ok=True)
+    MOBILE_PNG_DIR.mkdir(parents=True, exist_ok=True)
+
+    classic = Image.open(CODE_ASSETS / "duck_classic.png").convert("RGBA")
+    happy = Image.open(CODE_ASSETS / "duck_happy.png").convert("RGBA")
+
+    # 6 coats (yellow copies are byte-identical to duck_classic / duck_happy)
+    for coat in ("yellow", "white", "black"):
+        if coat == "yellow":
+            shutil.copy2(CODE_ASSETS / "duck_classic.png", OUT_PNG_DIR / "coat_yellow.png")
+            shutil.copy2(CODE_ASSETS / "duck_happy.png", OUT_PNG_DIR / "coat_yellow_happy.png")
+        else:
+            recolor_duck_png(classic, coat).save(OUT_PNG_DIR / f"coat_{coat}.png", "PNG")
+            recolor_duck_png(happy, coat).save(OUT_PNG_DIR / f"coat_{coat}_happy.png", "PNG")
+
+    S = float(PNG_SS)
+    ow = 5.4 * S
+
+    # Head anchor on 256x256 duck_classic.png (dome top y=32, centered x=113, slight clockwise tilt ~4°)
+    hx, hy, hdeg = 114 * S, 39 * S, 6.0
+
+    # head_crown
+    img, d = make_png_canvas()
+    render_crown(d, 117 * S, 41 * S, 7.0, 0.78 * S, ow)
+    finish_png_layer(img).save(OUT_PNG_DIR / "head_crown.png", "PNG")
+
+    # head_beanie
+    img, d = make_png_canvas()
+    render_beanie(d, hx, 46 * S, hdeg, 0.70 * S, ow * 0.92)
+    finish_png_layer(img).save(OUT_PNG_DIR / "head_beanie.png", "PNG")
+
+    # head_sprout
+    img, d = make_png_canvas()
+    render_sprout(d, hx - 1 * S, 36 * S, 4.0, 0.73 * S, ow * 0.82)
+    finish_png_layer(img).save(OUT_PNG_DIR / "head_sprout.png", "PNG")
+
+    # head_halo
+    img, d = make_png_canvas()
+    render_halo(d, hx + 1 * S, 44 * S, 3.0, 0.80 * S, ow * 0.72)
+    finish_png_layer(img).save(OUT_PNG_DIR / "head_halo.png", "PNG")
+
+    # Eye anchor on 256x256 duck_classic.png: left eye ~(66, 90), right eye ~(108, 97)
+    ecx, ecy, edeg = 87 * S, 87 * S, 6.0
+
+    # face_sunglasses
+    img, d = make_png_canvas()
+    render_sunglasses(d, 87 * S, 86 * S, 5.0, 96, 30, -0.38, 1.03 * S)
+    finish_png_layer(img).save(OUT_PNG_DIR / "face_sunglasses.png", "PNG")
+
+    # face_glasses
+    img, d = make_png_canvas()
+    render_round_glasses(d, ecx, ecy, edeg, 94, 29, -0.38, 1.00 * S)
+    finish_png_layer(img).save(OUT_PNG_DIR / "face_glasses.png", "PNG")
+
+    # face_pixel_shades
+    img, d = make_png_canvas()
+    render_pixel_shades(d, 87 * S, 86 * S, 5.0, 96, 29, -0.38, 1.02 * S)
+    finish_png_layer(img).save(OUT_PNG_DIR / "face_pixel_shades.png", "PNG")
+
+    # face_blush (visible right cheek matching duck_happy.png — avoids overlapping left beak!)
+    img, d = make_png_canvas()
+    render_blush(d, ((126 * S, 112 * S),), 4.0, 13.5, 7.5, S)
+    finish_png_layer(img).save(OUT_PNG_DIR / "face_blush.png", "PNG")
+
+    # Neck curve on 256x256 duck_classic.png: left (52, 134), control (112, 155), right (170, 131)
+    np0, np1, np2 = (56 * S, 136 * S), (112 * S, 157 * S), (168 * S, 133 * S)
+
+    # neck_scarf
+    img, d = make_png_canvas()
+    render_scarf(d, np0, np1, np2, 20 * S, ow * 0.90, 0.80 * S, t_tail=0.33, sway=-3 * S)
+    finish_png_layer(img).save(OUT_PNG_DIR / "neck_scarf.png", "PNG")
+
+    # neck_bowtie
+    img, d = make_png_canvas()
+    bx, by, bang = bezier_point_and_angle(np0, np1, np2, 0.38)
+    render_bowtie(d, bx, by + 5 * S, bang, 0.82 * S, ow * 0.88)
+    finish_png_layer(img).save(OUT_PNG_DIR / "neck_bowtie.png", "PNG")
+
+    # neck_tie
+    img, d = make_png_canvas()
+    tx, ty, tang = bezier_point_and_angle(np0, np1, np2, 0.38)
+    render_necktie(d, tx, ty + 4 * S, tang * 0.5, 0.78 * S, ow * 0.85, sway=-3 * S)
+    finish_png_layer(img).save(OUT_PNG_DIR / "neck_tie.png", "PNG")
+
+    # neck_bell
+    img, d = make_png_canvas()
+    render_bell_collar(d, np0, np1, np2, 13.5 * S, ow * 0.85, 0.78 * S, t_bell=0.38)
+    finish_png_layer(img).save(OUT_PNG_DIR / "neck_bell.png", "PNG")
+
+    # Sync identical copies into mobile/www/assets/wardrobe/png/
+    for png_file in sorted(OUT_PNG_DIR.glob("*.png")):
+        shutil.copy2(png_file, MOBILE_PNG_DIR / png_file.name)
+
+
+# ---------------------------------------------------------------------------
+# Animated 300x300 GIF + 3600x300 Sprite Sheet generation
+# ---------------------------------------------------------------------------
+
+def segment_frame(rgb: np.ndarray):
+    """Segment a 498x498 bird-dance.gif frame cleanly (verified against duck_*.gif)."""
+    r = rgb[:, :, 0].astype(np.int32)
+    g = rgb[:, :, 1].astype(np.int32)
+    b = rgb[:, :, 2].astype(np.int32)
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    sat = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+
+    white = (r > 200) & (g > 200) & (b > 200) & (sat < 35)
+    num_w, labels_w, stats_w, _ = cv2.connectedComponentsWithStats(white.astype(np.uint8), connectivity=4)
+    bg_label = labels_w[0, 0]
+
+    bg_mask = labels_w == bg_label
+    body_mask = np.zeros_like(bg_mask)
+    for lbl in range(1, num_w):
+        if lbl == bg_label:
+            continue
+        area = stats_w[lbl, cv2.CC_STAT_AREA]
+        y_top = stats_w[lbl, cv2.CC_STAT_TOP]
+        if y_top >= 335:
+            bg_mask |= labels_w == lbl
+        elif area >= 15:
+            body_mask |= labels_w == lbl
+
+    near_white_aa = (lum > 155) & (sat < 35) & (~body_mask)
+    bg_dil = cv2.dilate(bg_mask.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1).astype(bool)
+    bg_mask |= near_white_aa & bg_dil
+
+    fg = ~bg_mask
+    yy = np.arange(rgb.shape[0])[:, None]
+    beak_mask = fg & (yy < 200) & (r > 110) & (g > 100) & (b < 115) & ((r + g - 2 * b) > 95)
+    feet_mask = fg & (yy > 240) & (r > 140) & (b < 110) & ((r - b) > 70)
+    shadow_mask = fg & (yy > 320) & (sat < 30) & (lum >= 42) & (lum <= 165) & (~feet_mask)
+    outline_mask = fg & (~body_mask) & (~beak_mask) & (~feet_mask) & (~shadow_mask)
+
+    body_dil = cv2.dilate(body_mask.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1).astype(bool)
+    inner_aa = outline_mask & body_dil & (lum > 115) & (sat < 35)
+    body_mask |= inner_aa
+    outline_mask &= ~inner_aa
+
+    return bg_mask, body_mask, beak_mask, feet_mask, shadow_mask, outline_mask
+
+
+def make_base_duck_frame(rgb: np.ndarray, coat: str) -> Image.Image:
+    _, body_mask, beak_mask, feet_mask, shadow_mask, outline_mask = segment_frame(rgb)
+    h, w, _ = rgb.shape
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    main_col, shade_col, beak_top, beak_bot = COAT_PALETTES[coat]
+
+    rgba[shadow_mask, :3] = COL_SHADOW
+    rgba[shadow_mask, 3] = 255
+
+    if body_mask.any():
+        ys, xs = np.where(body_mask)
+        y_min, y_max = ys.min(), ys.max()
+        x_min, x_max = xs.min(), xs.max()
+        dist_in = cv2.distanceTransform(body_mask.astype(np.uint8), cv2.DIST_L2, 5)
+        ynorm = (np.arange(h)[:, None] - y_min) / max(1.0, y_max - y_min)
+        xnorm = (np.arange(w)[None, :] - x_min) / max(1.0, x_max - x_min)
+        shade_zone = body_mask & (
+            ((ynorm > 0.72) & (dist_in < 36))
+            | (ynorm > 0.84)
+            | ((ynorm > 0.55) & (xnorm > 0.72) & (dist_in < 24))
+        )
+        rgba[body_mask, :3] = main_col
+        rgba[shade_zone, :3] = shade_col
+        rgba[body_mask, 3] = 255
+
+    if beak_mask.any():
+        orig_r = rgb[:, :, 0].astype(np.float32)
+        ys_b = np.where(beak_mask)[0]
+        mid_y = np.percentile(ys_b, 55)
+        yy = np.arange(h)[:, None]
+        is_bot = beak_mask & ((yy > mid_y) | (orig_r < 210))
+        rgba[beak_mask, :3] = beak_top
+        rgba[is_bot, :3] = beak_bot
+        rgba[beak_mask, 3] = 255
+
+    if feet_mask.any():
+        rgba[feet_mask, :3] = rgb[feet_mask]
+        rgba[feet_mask, 3] = 255
+
+    if outline_mask.any():
+        rgba[outline_mask, :3] = COL_OUTLINE
+        rgba[outline_mask, 3] = 255
+
+    canvas = Image.new("RGBA", (CANVAS, CANVAS), (0, 0, 0, 0))
+    canvas.paste(Image.fromarray(rgba, "RGBA"), (SHIFT_X, SHIFT_Y))
+    return canvas
+
+
+def draw_heart(d: ImageDraw.ImageDraw, cx, cy, size, deg, col):
+    pts = []
+    for k in range(36):
+        t = k / 36.0 * math.tau
+        hx = 16 * (math.sin(t) ** 3)
+        hy = -(13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))
+        pts.append((cx + hx / 16.0 * size, cy + hy / 16.0 * size))
+    d.polygon(rot_pts(pts, cx, cy, deg), fill=col)
+
+
+def make_happy_coat_frame(base_canvas: Image.Image, coat: str, lm: dict, frame_idx: int) -> Image.Image:
+    base_col = COAT_PALETTES[coat][0]
+    arr = np.array(base_canvas)
+    is_opaque = arr[:, :, 3] > 200
+    eroded = cv2.erode(is_opaque.astype(np.uint8), np.ones((11, 11), np.uint8), iterations=1).astype(bool)
+    is_dark = (arr[:, :, 0] < 60) & (arr[:, :, 1] < 60) & (arr[:, :, 2] < 60)
+    yy, xx = np.ogrid[:CANVAS, :CANVAS]
+
+    for ex, ey in (lm["le"], lm["re"]):
+        ex_c = int(round(ex + SHIFT_X))
+        ey_c = int(round(ey + SHIFT_Y))
+        disk = ((xx - ex_c) ** 2 + (yy - ey_c) ** 2) <= 11 ** 2
+        arr[disk & is_dark & eroded, :3] = base_col
+    canvas = Image.fromarray(arr, "RGBA")
+
+    layer = Image.new("RGBA", (CANVAS * GIF_SS, CANVAS * GIF_SS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    deg = lm["crown"][2]
+    yaw = lm["sg"][5]
+
+    cheek_col = (255, 130, 150, 255) if coat == "black" else (255, 145, 118, 255)
+    for bx, by in lm["blush"]:
+        px, py = (bx + SHIFT_X) * GIF_SS, (by + SHIFT_Y) * GIF_SS
+        rw, rh = 14 * GIF_SS, 8.5 * GIF_SS
+        pts = [(px + rw * math.cos(a), py + rh * math.sin(a))
+               for a in np.linspace(0, math.tau, 24, endpoint=False)]
+        d.polygon(rot_pts(pts, px, py, deg), fill=cheek_col)
+
+    eye_col = (255, 245, 224, 255) if coat == "black" else (18, 18, 18, 255)
+    eye_list = [lm["le"]] if yaw > 0.5 else [lm["le"], lm["re"]]
+    for ex, ey in eye_list:
+        px, py = (ex + SHIFT_X) * GIF_SS, (ey + SHIFT_Y) * GIF_SS
+        ew, eh = 13 * GIF_SS, 9 * GIF_SS
+        arc_pts = [
+            (px + (-1.0 + 2.0 * k / 12.0) * ew, py - eh * (1.0 - (-1.0 + 2.0 * k / 12.0) ** 2) + 3 * GIF_SS)
+            for k in range(13)
+        ]
+        arc_pts = rot_pts(arc_pts, px, py, deg)
+        stroke_polyline(d, arc_pts, 7.5 * GIF_SS, eye_col)
+
+    hx, hy, hdeg, _ = lm["crown"]
+    hx = (hx + SHIFT_X) * GIF_SS
+    hy = (hy + SHIFT_Y) * GIF_SS
+    phase = frame_idx * math.tau / 12.0
+    bob_c = math.sin(phase) * 7 * GIF_SS
+    bob_s = math.sin(phase - 1.2) * 6 * GIF_SS
+    heart_col = (255, 92, 138, 255)
+    for dx_h, dy_h, sz, rdeg in (
+        (-44 * GIF_SS, -20 * GIF_SS + bob_s, 17 * GIF_SS, hdeg - 16),
+        (0 * GIF_SS, -40 * GIF_SS + bob_c, 22 * GIF_SS, hdeg),
+        (44 * GIF_SS, -20 * GIF_SS + bob_s, 17 * GIF_SS, hdeg + 16),
+    ):
+        cx_h, cy_h = rot_pts([(hx + dx_h, hy + dy_h)], hx, hy, hdeg * 0.5)[0]
+        draw_heart(d, cx_h, cy_h, sz, rdeg, heart_col)
+
+    layer = layer.resize((CANVAS, CANVAS), Image.Resampling.LANCZOS)
+    return Image.alpha_composite(canvas, layer)
+
+
+def make_gif_acc_canvas():
+    img = Image.new("RGBA", (CANVAS * GIF_SS, CANVAS * GIF_SS), (0, 0, 0, 0))
+    return img, ImageDraw.Draw(img)
+
+
+def finish_gif_acc(img: Image.Image) -> Image.Image:
+    arr = premul_downscale_rgba(img, (CANVAS, CANVAS))
+    return Image.fromarray(arr, "RGBA")
+
+
+def build_animated_layers():
+    OUT_GIF_DIR.mkdir(parents=True, exist_ok=True)
+    MOBILE_SHEET_DIR.mkdir(parents=True, exist_ok=True)
+
+    gif = Image.open(SRC_GIF)
+    raw_frames = [np.array(fr.convert("RGB")) for fr in ImageSequence.Iterator(gif)]
+    assert len(raw_frames) == 12, f"Expected 12 frames in {SRC_GIF}, got {len(raw_frames)}"
+
+    layers = {}
+    for coat in ("yellow", "white", "black"):
+        base = [make_base_duck_frame(rgb, coat) for rgb in raw_frames]
+        layers[f"coat_{coat}"] = base
+        layers[f"coat_{coat}_happy"] = [
+            make_happy_coat_frame(base[i], coat, LANDMARKS[i], i) for i in range(12)
+        ]
+
+    S = float(GIF_SS)
+    ow = 9.5 * S
+
+    def _neck_pts(lm):
+        x1, y1, x2, y2, sag = lm["neck"]
+        p0 = ((x1 + SHIFT_X) * S, (y1 + SHIFT_Y) * S)
+        p2 = ((x2 + SHIFT_X) * S, (y2 + SHIFT_Y) * S)
+        p1 = ((p0[0] + p2[0]) / 2.0, (p0[1] + p2[1]) / 2.0 + sag * S)
+        return p0, p1, p2
+
+    # Headwear layers
+    for key in ("head_crown", "head_beanie", "head_sprout", "head_halo"):
+        frames = []
+        for i, lm in enumerate(LANDMARKS):
+            img, d = make_gif_acc_canvas()
+            cx, cy, deg, sc = lm["crown"]
+            cx_s = (cx + SHIFT_X) * S
+            cy_s = (cy + SHIFT_Y) * S
+            phase = i * math.tau / 12.0
+            if key == "head_crown":
+                render_crown(d, cx_s, cy_s, deg, sc * S, 10.0 * sc * S)
+            elif key == "head_beanie":
+                render_beanie(d, cx_s, cy_s + 2 * S, deg, sc * 0.96 * S, ow * 0.96, pom_bob=math.sin(phase) * 3.0)
+            elif key == "head_sprout":
+                render_sprout(d, cx_s, cy_s - 4 * S, deg, sc * 0.98 * S, ow * 0.85, sway=math.sin(phase) * 6.0)
+            elif key == "head_halo":
+                render_halo(d, cx_s, cy_s - 2 * S, deg * 0.65, sc * 0.98 * S, ow * 0.78, bob=math.sin(phase) * 5.0)
+            frames.append(finish_gif_acc(img))
+        layers[key] = frames
+
+    # Facewear layers
+    for key in ("face_sunglasses", "face_glasses", "face_pixel_shades", "face_blush"):
+        frames = []
+        for i, lm in enumerate(LANDMARKS):
+            img, d = make_gif_acc_canvas()
+            scx, scy, deg, total_w, lens_h, yaw = lm["sg"]
+            cx_s = (scx + SHIFT_X) * S
+            cy_s = (scy + SHIFT_Y) * S
+            if key == "face_sunglasses":
+                render_sunglasses(d, cx_s, cy_s, deg, total_w, lens_h, yaw, S)
+            elif key == "face_glasses":
+                render_round_glasses(d, cx_s, cy_s, deg, total_w * 1.04, lens_h, yaw, S)
+            elif key == "face_pixel_shades":
+                render_pixel_shades(d, cx_s, cy_s, deg, total_w, lens_h, yaw, S)
+            elif key == "face_blush":
+                cheeks = tuple(((bx + SHIFT_X) * S, (by + SHIFT_Y) * S) for bx, by in lm["blush"])
+                render_blush(d, cheeks, lm["crown"][2], 14.0, 8.5, S)
+            frames.append(finish_gif_acc(img))
+        layers[key] = frames
+
+    # Neckwear layers
+    for key in ("neck_scarf", "neck_bowtie", "neck_tie", "neck_bell"):
+        frames = []
+        for i, lm in enumerate(LANDMARKS):
+            img, d = make_gif_acc_canvas()
+            p0, p1, p2 = _neck_pts(lm)
+            yaw = lm["sg"][5]
+            phase = i * math.tau / 12.0
+            sway = math.sin(phase) * 6.0 * S
+            t_front = 0.56 if yaw > 0.2 else (0.44 if yaw < -0.15 else 0.50)
+            if key == "neck_scarf":
+                render_scarf(d, p0, p1, p2, 25 * S, ow, S, t_tail=t_front, sway=sway)
+            elif key == "neck_bowtie":
+                bx, by, bang = bezier_point_and_angle(p0, p1, p2, t_front)
+                render_bowtie(d, bx, by + 6 * S, bang, 0.94 * S, ow * 0.92)
+            elif key == "neck_tie":
+                tx, ty, tang = bezier_point_and_angle(p0, p1, p2, t_front)
+                render_necktie(d, tx, ty + 4 * S, tang * 0.4, 0.92 * S, ow * 0.88, sway=sway)
+            elif key == "neck_bell":
+                render_bell_collar(d, p0, p1, p2, 16 * S, ow * 0.88, 0.96 * S, t_bell=t_front, sway=sway)
+            frames.append(finish_gif_acc(img))
+        layers[key] = frames
+
+    for name, frames in layers.items():
+        gif_path = OUT_GIF_DIR / f"{name}.gif"
+        sheet_path = MOBILE_SHEET_DIR / f"{name}_sheet.png"
+        save_gif_and_sheet(frames, gif_path, sheet_path, duration=50)
+        print(f"Saved {name}: gif={gif_path.stat().st_size:,}B, sheet={sheet_path.stat().st_size:,}B")
+
+
+# ---------------------------------------------------------------------------
+# PWA icons & audio assets
+# ---------------------------------------------------------------------------
+
+def build_pwa_icons_and_audio():
+    MOBILE_ASSETS.mkdir(parents=True, exist_ok=True)
+    classic = Image.open(CODE_ASSETS / "duck_classic.png").convert("RGBA")
+
+    for size in (192, 512):
+        ss = 2
+        big = size * ss
+        canvas = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+        d = ImageDraw.Draw(canvas)
+        pad = int(big * 0.02)
+        radius = int(big * 0.22)
+        d.rounded_rectangle(
+            [pad, pad, big - pad, big - pad],
+            radius=radius,
+            fill=(255, 253, 245, 255),
+            outline=(245, 226, 178, 255),
+            width=max(2, int(big * 0.016)),
+        )
+        duck_size = int(big * 0.82)
+        duck_resized = classic.resize((duck_size, duck_size), Image.Resampling.LANCZOS)
+        off = (big - duck_size) // 2
+        canvas.alpha_composite(duck_resized, (off, off + int(big * 0.02)))
+        out = canvas.resize((size, size), Image.Resampling.LANCZOS)
+        out_path = MOBILE_ASSETS / f"icon-{size}.png"
+        out.save(out_path, "PNG")
+        print(f"Saved {out_path.name} ({out_path.stat().st_size:,}B)")
+
+    for wav in ("chime.wav", "chime_done.wav"):
+        shutil.copy2(CODE_ASSETS / wav, MOBILE_ASSETS / wav)
+
+
+# ---------------------------------------------------------------------------
+# Composite visual QA sheet
+# ---------------------------------------------------------------------------
+
+def composite_combo_png(coat: str, head: str, face: str, neck: str, happy: bool = False) -> Image.Image:
+    base_name = f"coat_{coat}_happy" if happy else f"coat_{coat}"
+    comp = Image.open(OUT_PNG_DIR / f"{base_name}.png").convert("RGBA")
+    for slot_prefix, val in (("neck", neck), ("face", face), ("head", head)):
+        if val != "none":
+            layer = Image.open(OUT_PNG_DIR / f"{slot_prefix}_{val}.png").convert("RGBA")
+            comp = Image.alpha_composite(comp, layer)
+    return comp
+
+
+def composite_combo_gif_frame(coat: str, head: str, face: str, neck: str, frame_idx: int, happy: bool = False) -> Image.Image:
+    base_name = f"coat_{coat}_happy" if happy else f"coat_{coat}"
+
+    def _get_gif_frame(layer_name):
+        with Image.open(OUT_GIF_DIR / f"{layer_name}.gif") as g:
+            g.seek(frame_idx)
+            return g.convert("RGBA")
+
+    comp = _get_gif_frame(base_name)
+    for slot_prefix, val in (("neck", neck), ("face", face), ("head", head)):
+        if val != "none":
+            comp = Image.alpha_composite(comp, _get_gif_frame(f"{slot_prefix}_{val}"))
+    return comp
+
+
+def build_qa_sheet():
+    combos = [
+        ("yellow", "crown", "sunglasses", "scarf", False, "Classic mix"),
+        ("white", "beanie", "glasses", "bowtie", False, "White scholar"),
+        ("black", "halo", "pixel_shades", "tie", False, "Night hacker"),
+        ("yellow", "sprout", "blush", "bell", False, "Spring bell"),
+        ("white", "sprout", "glasses", "scarf", True, "White happy"),
+        ("black", "crown", "blush", "bell", True, "Black happy"),
+    ]
+    cell = 172
+    label_h = 18
+    row_h = cell + label_h
+    cols = 4  # PNG, GIF F0, GIF F5, GIF F8
+    rows = len(combos)
+    header_h = 28
+    # Side-by-side: Light bg on left half, Dark bg on right half
+    half_w = cols * cell
+    sheet = Image.new("RGBA", (half_w * 2, header_h + rows * row_h), (240, 242, 246, 255))
+    d = ImageDraw.Draw(sheet)
+
+    for r, (coat, head, face, neck, happy, label) in enumerate(combos):
+        y0 = header_h + r * row_h
+        frames = [
+            composite_combo_png(coat, head, face, neck, happy),
+            composite_combo_gif_frame(coat, head, face, neck, 0, happy),
+            composite_combo_gif_frame(coat, head, face, neck, 5, happy),
+            composite_combo_gif_frame(coat, head, face, neck, 8, happy),
+        ]
+        for side_idx, (bg_col, txt_col) in enumerate((
+            ((250, 250, 252, 255), (60, 68, 86, 255)),
+            ((28, 32, 46, 255), (205, 214, 232, 255)),
+        )):
+            x_base = side_idx * half_w
+            d.rectangle([x_base, y0, x_base + half_w - 1, y0 + row_h - 1], fill=bg_col)
+            d.text((x_base + 8, y0 + 4), label, fill=txt_col)
+            for c, fr in enumerate(frames):
+                x0 = x_base + c * cell
+                thumb = fr.resize((cell - 12, cell - 12), Image.Resampling.LANCZOS)
+                sheet.alpha_composite(thumb, (x0 + 6, y0 + label_h + 6))
+
+    for side_idx, bg_label in enumerate(("LIGHT BG: PNG | GIF F0 | GIF F5 | GIF F8", "DARK BG: PNG | GIF F0 | GIF F5 | GIF F8")):
+        d.text((side_idx * half_w + 10, 8), bg_label, fill=(30, 34, 46, 255))
+
+    QA_SHEET_PATH.parent.mkdir(parents=True, exist_ok=True)
+    sheet.convert("RGB").save(QA_SHEET_PATH, "PNG")
+    print(f"Saved QA sheet: {QA_SHEET_PATH}")
+
+
+def main():
+    build_static_png_layers()
+    build_animated_layers()
+    build_pwa_icons_and_audio()
+    build_qa_sheet()
+
+
+if __name__ == "__main__":
+    main()
