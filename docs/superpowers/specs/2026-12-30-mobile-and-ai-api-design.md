@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-30
 - **项目**：`DreamakerL/Little-Rubber-Duck`
-- **范围**：Windows 桌面端多协议 AI 对话升级 + 跨平台移动端（Android & iOS PWA + GitHub Actions 自动打包 Android APK）+ 共享离线语料引擎与自动化部署。
+- **范围**：Windows 桌面端多协议 AI 对话与自由换装衣橱升级 + 跨平台移动端（Android & iOS PWA + GitHub Actions 自动打包 Android APK）+ 共享离线语料与分层换装系统 + 自动化部署。
 
 ---
 
@@ -16,8 +16,11 @@
    - 移动端与 Windows 桌面端均支持手动填写 API 接入在线 AI 对话，统一支持 4 种主流协议：`openai_chat`、`openai_responses`、`anthropic`、`gemini`，并内置常见厂商预设与完全自定义能力。
    - **未启用 AI 或未填写 API Key 时**：两端完全静默使用内置 321 条离线语料库与 5 步小黄鸭调试法，零网络请求、零报错打扰。
    - **请求异常时**（断网、401/403、超时、限流、CORS 拦截）：不卡死界面，展示清晰轻量提示并自动回退内置离线语料回应。
-3. **单源离线语料同步**：
-   - 以 [code/duck_brain.py](../../../code/duck_brain.py) 为唯一真相源，通过 `tools/export_corpus.py` 导出 `mobile/www/data/corpus.json`，桌面端与移动端行为 100% 一致。
+3. **双端一致的分层时装自由混搭系统（PNG 静态图 & GIF 动图双同步）**：
+   - 支持 **白 / 黄 / 黑** 3 种毛色、**头饰**、**脸部配饰**、**颈部服饰** 4 个维度自由组合搭配（共 `3 × 5 × 5 × 5 = 375` 种组合），并保留原有 5 套经典一键预设与「随机穿搭」。
+   - PNG 静态外观与 12 帧摇摆 GIF 动图均完整支持全部自由搭配，且摸头 / 顿悟 2 秒开心态自动保留当前毛色与服饰装扮（仅变为弯弯笑眼 + 腮红 + 头顶 3 颗跳动小红心）。
+4. **单源离线语料与资产同步**：
+   - 以 [code/duck_brain.py](../../../code/duck_brain.py) 为唯一真相源，通过 `tools/export_corpus.py` 导出 `mobile/www/data/corpus.json`；通过 `tools/build_wardrobe_assets.py` 统一生成桌面端与移动端的全部 PNG/GIF 分层换装素材，保证双端表现 100% 一致。
 
 ### 非目标
 - 不搭建云端中转后端或数据库；所有用户 API Key 仅存储在本地设备（Windows `%APPDATA%\DesktopRubberDuck\settings.json` / 手机端 `localStorage`），绝不进入 Git 仓库。
@@ -31,27 +34,30 @@
 ```text
 Little-Rubber-Duck/
 ├── code/
-│   ├── main.py                  # 桌面端 UI：新增 AISettingsDialog、聊天/调试顶栏模式徽标、异步 QThread 对话、设置持久化
+│   ├── main.py                  # 桌面端 UI：新增 WardrobeDialog、AISettingsDialog、模式徽标、异步 QThread 对话、设置持久化
 │   ├── duck_brain.py            # 321 条离线语料与 5 步调试法（保持唯一真相源）
+│   ├── wardrobe.py              # 分层换装数据模型（毛色/头饰/脸饰/颈饰定义、5 套预设映射、随机搭配、状态规范化）
 │   ├── ai_client.py             # 纯标准库多协议 AI 客户端（4 协议 + 厂商预设 + System Prompts + 测试连接）
 │   ├── settings_store.py        # 本地用户配置持久化（默认 %APPDATA%/DesktopRubberDuck/settings.json）
-│   └── assets/                  # 6 PNG + 6 透明黄鸭 GIF + chime*.wav + duck.ico
+│   └── assets/                  # 原有 6 PNG + 6 GIF + chime*.wav + duck.ico + wardrobe/{png,gif}/ 分层素材
 ├── tools/
-│   └── export_corpus.py         # 从 code/duck_brain.py 导出 mobile/www/data/corpus.json 并同步静态资源
+│   ├── build_wardrobe_assets.py # 统一生成 PNG 分层图（256x256）、GIF 分层动图（300x300×12帧）与移动端帧锁定雪碧图
+│   └── export_corpus.py         # 从 code/duck_brain.py 与 wardrobe.py 导出 mobile/www/data/corpus.json 并同步静态资源
 ├── mobile/
 │   ├── package.json             # Capacitor 依赖与脚本（sync / build）
 │   ├── capacitor.config.json    # appId: com.dreamakerl.littlerubberduck，启用 CapacitorHttp
 │   └── www/                     # GitHub Pages 与 Android APK 共用的纯 ES Modules 移动端源码
 │       ├── index.html           # 移动端主入口（iPhone safe-area、PWA meta）
 │       ├── manifest.json        # PWA 清单（icons、display: standalone、theme_color）
-│       ├── sw.js                # Service Worker 离线缓存（静态资源 + 语料 + 音效，API 请求直通不缓存）
+│       ├── sw.js                # Service Worker 离线缓存（静态资源 + 分层时装 + 语料 + 音效，API 请求直通不缓存）
 │       ├── css/app.css          # 奶白温暖治愈风 + 紫绿渐变标题 + 深色星空番茄/夜间视觉 + 触控安全区
-│       ├── data/corpus.json     # 由 tools/export_corpus.py 自动导出的 321 条离线语料
-│       ├── assets/              # 6 PNG + 6 GIF + chime.wav + chime_done.wav + icon-192.png + icon-512.png
+│       ├── data/corpus.json     # 由 tools/export_corpus.py 自动导出的 321 条离线语料 + 衣橱元数据
+│       ├── assets/              # 提示音效 + PWA 图标 + wardrobe/{png,gif_sheets}/ 分层素材
 │       └── js/
 │           ├── duck_brain.js    # 与 Python duck_brain.py 同构的离线大脑 + 5 时段/45 分钟护眼调度
+│           ├── wardrobe.js      # 移动端 Canvas 分层实时合成器（支持 PNG 静态与 12 帧帧锁定 GIF 动画，零错拍）
 │           ├── ai_client.js     # 与 Python ai_client.py 对称的 4 协议前端客户端（自动兼容 CapacitorHttp / fetch）
-│           └── app.js           # 移动端状态管理、3 标签交互、摸头/换装/气泡/聊天/调试/番茄钟/AI 设置
+│           └── app.js           # 移动端状态管理、3 标签交互、摸头/自由换装/气泡/聊天/调试/番茄钟/AI 设置
 ├── tests/
 │   ├── test_duck_ui.py          # 扩展覆盖桌面端 AI 设置、模式徽标、异步回退
 │   ├── test_ai_client.py        # 本地 Mock HTTP Server 测试 Python 4 种协议、鉴权头、解析与异常
@@ -127,18 +133,52 @@ Little-Rubber-Duck/
 
 ---
 
+## 3.5 分层时装自由搭配系统（Desktop & Mobile · PNG & GIF 双同步）
+
+为避免预渲染 `3 × 5 × 5 × 5 = 375` 套静态/动图导致安装包膨胀，采用**透明分层实时合成架构**：
+
+### 1. 四个自由搭配槽位（`WardrobeState`）
+
+| 槽位 | 字段名 | 可选值与显示名 |
+|---|---|---|
+| **毛色（3 种）** | `coat` | `yellow` 经典明黄（`#FFE047`/`#F3C322`）、`white` 软萌奶白（`#FFFDF9`/`#E5E9F2`）、`black` 星空夜黑（`#434E63`/`#2E3647`） |
+| **头饰（5 选 1）** | `headwear` | `none` 无、`crown` 金色小皇冠、`beanie` 暖冬毛线帽、`sprout` 呆萌小草芽、`halo` 天使小光环 |
+| **脸部配饰（5 选 1）** | `facewear` | `none` 无、`sunglasses` 酷炫黑墨镜、`glasses` 学霸圆框眼镜、`pixel_shades` 像素墨镜、`blush` 元气腮红 |
+| **颈部服饰（5 选 1）** | `neckwear` | `none` 无、`scarf` 温暖红围巾、`bowtie` 绅士蝴蝶结、`tie` 早八小领带、`bell` 金色小铃铛 |
+
+### 2. 经典 5 套装扮向后兼容映射（Presets）
+保留原有 5 套一键套装快捷键，并直接映射为 `WardrobeState` 组合：
+- `classic` → `{ coat: "yellow", headwear: "none", facewear: "none", neckwear: "none" }`
+- `sunglasses` → `{ coat: "yellow", headwear: "none", facewear: "sunglasses", neckwear: "none" }`
+- `crown` → `{ coat: "yellow", headwear: "crown", facewear: "none", neckwear: "none" }`
+- `scarf` → `{ coat: "yellow", headwear: "none", facewear: "none", neckwear: "scarf" }`
+- `midnight` → `{ coat: "black", headwear: "none", facewear: "sunglasses", neckwear: "scarf" }`
+
+### 3. 图层叠加顺序与开心态（Happy）规则
+- **叠加顺序（自底向上）**：`coat（本体底图，或 coat_happy 开心底图）` → `neckwear（颈部服饰）` → `facewear（脸部配饰）` → `headwear（头饰）`。
+- **摸头 / 顿悟开心态（2 秒）**：底图切换为同毛色的 `coat_{yellow|white|black}_happy`（保留当前白/黄/黑毛色 + 弯弯笑眼 + 腮红 + 头顶 3 颗跳动粉红小红心），继续叠加当前 `neckwear` 与 `headwear`；为避免遮挡弯弯笑眼，开心态期间自动暂隐不透明墨镜（`sunglasses` / `pixel_shades`），2 秒后无缝恢复。
+- **双端合成实现**：
+  - **资产数量极简**：仅需 `6 个底图（3 毛色 × 普通/开心）+ 12 个透明配饰层 = 18 个分层文件`（PNG 版 256×256 存于 `code/assets/wardrobe/png/`；12 帧动图版 300×300×12 存于 `code/assets/wardrobe/gif/*.gif` 供桌面端 `QImageReader` 读取，并同步导出 12 帧横向透明雪碧图至 `mobile/www/assets/wardrobe/gif_sheets/*.png` 供移动端 Canvas 帧锁定合成）。
+  - **桌面端（PySide6）**：切换任一槽位时使用 `QPainter` 一次性合成出 1 张静态 `QPixmap` 与 12 帧 `list[QPixmap]`（含 normal 与 happy），动画播放期零重复合成开销，且 100% 保持原 `set_skin(preset_key)` API 兼容。
+  - **移动端（HTML5 Canvas）**：使用 `mobile/www/js/wardrobe.js` 在 `<canvas>` 上按同一帧序号 `frameIdx = floor(t * 20) % 12` 同步绘制 4 个图层，彻底杜绝多 `<img>` 叠放 GIF 时不同步错拍的问题！
+
+---
+
 ## 4. Windows 桌面端改造详情
 
 1. **`code/settings_store.py`**：
    - 默认读写 `%APPDATA%\DesktopRubberDuck\settings.json`（测试时支持通过参数或环境变量覆盖路径，不污染真实用户配置）。
-   - 持久化项：`skin`、`appearance_mode`、`interval`、`dnd`、`sound_enabled`、`ai`（`AIConfig` 字典）。
-2. **`code/ai_client.py`**：
+   - 持久化项：`skin`（向后兼容）、`wardrobe`（`{coat, headwear, facewear, neckwear}`）、`appearance_mode`、`interval`、`dnd`、`sound_enabled`、`ai`（`AIConfig` 字典）。
+2. **`code/wardrobe.py`**：
+   - 集中定义 `COATS`、`HEADWEARS`、`FACEWEARS`、`NECKWEARS`、`PRESET_WARDROBES`、`WardrobeState`、随机搭配 `random_wardrobe()` 与兼容旧皮肤名的归一化函数。
+3. **`code/ai_client.py`**：
    - `AIConfig` dataclass、`PROVIDER_PRESETS`、`build_request(cfg, messages, system_prompt)`、`parse_response(protocol, payload)`、`send_chat(cfg, history, user_text, mode)`、`test_connection(cfg)`。
    - 纯 Python 标准库实现，100% 单元测试可测。
-3. **`code/main.py`**：
+4. **`code/main.py`**：
+   - 新增 `WardrobeDialog(QDialog)`（「自由换装衣橱」弹窗）：左侧带 PNG/GIF 实时动画预览框，右侧提供 4 组单选按钮行（毛色 / 头饰 / 脸部配饰 / 颈部服饰）+ 5 套经典预设 + 「随机搭配」按钮，点选实时生效到桌面小黄鸭并自动持久化。
    - 新增 `AIWorker(QThread)` 后台执行在线请求，返回 `(reply, error_msg)`；请求期间禁用发送按钮并显示「思考中…」，避免重复发送，且不阻塞主窗口 GIF 动画与拖拽。
    - 新增 `AISettingsDialog(QDialog)`：启用开关、预设下拉、协议下拉、Base URL、API Key（带「显示/隐藏」按钮）、模型名、自定义人设提示词（带「恢复默认」）、异步「测试连接」按钮与「保存」按钮。
-   - `ChatDialog` / `DebugDialog` 顶部新增模式指示按钮（如 `离线语料 · 配置AI` 或 `AI · deepseek-chat`），点击直接打开 `AISettingsDialog`；右键菜单新增 `AI 对话设置…`。
+   - `ChatDialog` / `DebugDialog` 顶部新增模式指示按钮（如 `离线语料 · 配置AI` 或 `AI · deepseek-chat`），点击直接打开 `AISettingsDialog`；右键菜单新增 `自由换装衣橱…` 与 `AI 对话设置…`（保留「切换装扮」经典 5 套装快捷子菜单）。
 
 ---
 
@@ -150,13 +190,14 @@ Little-Rubber-Duck/
 - 3 个主页面通过底部固定导航切换：
   1. **陪伴（主舞台）**：
      - 顶部状态条：当前对话引擎徽标（点击跳转 AI 设置）、PNG / GIF 切换按钮、音效开关。
-     - 中央互动舞台：可轻点摸头的大号小黄鸭（自动触发 2 秒 `happy` 皮肤 + 飘心动画 + 轻震动 + 悬浮圆角气泡，点击气泡直接带话题跳到聊天页）。
-     - 皮肤快选条：横向圆钮一键切换 5 套皮肤（经典 / 墨镜 / 皇冠 / 红围巾 / 星空夜猫），PNG 与 GIF 同步生效。
+     - 中央互动舞台：基于 Canvas 分层合成的大号小黄鸭（轻点摸头触发同毛色 2 秒 `happy` 表情 + 飘心动画 + 轻震动 + 悬浮圆角气泡，点气泡直接带话题跳到聊天页）。
+     - 快捷搭配栏：上方一键选 5 套经典预设或点「自由衣橱」展开完整 4 维穿搭面板（白/黄/黑毛色 × 头饰 × 脸部配饰 × 颈部服饰 +「随机穿搭」），PNG 与 GIF 实时同步生效。
      - 底部轻量功能卡：**25 分钟番茄钟**（SVG 环状倒计时 + 开始/取消按钮 + 到点播放 `chime_done.wav` 或 Web Audio 柔和合成音）与 **主动聊聊生活** 快捷按钮。
   2. **对话（聊生活 / 5 步调试台）**：
      - 顶部 Segmented Control 切换「聊聊生活」与「5 步调试台」；右侧「清空记录」按钮；调试模式下显示「我顿悟啦！」（触发全屏彩纸+开心气泡庆祝）与「换个问题」。
      - 气泡流采用微信式左右气泡 + 思考中三点跳动动画 + 离线兜底提示条。
   3. **设置**：
+     - **自由换装衣橱**（也可从陪伴页直达）：完整 4 槽位自由组合 + 经典预设 + 随机穿搭。
      - **AI 在线对话配置区**：启用开关、服务商预设、4 协议切换、Base URL、API Key（显隐切换）、模型名、自定义人设、「测试连接」与「保存配置」（持久化到 `localStorage`）。
      - **陪伴提醒设置**：主动气泡提醒频率（演示 20 秒 / 15 / 30 / 60 分钟）、45 分钟护眼休息提醒、提示音效、勿扰模式。
      - **添加到主屏幕指南**：浏览器模式自动识别 iOS Safari / Android Chrome 给出 2 步安装引导；以 PWA 独立运行或 Capacitor APK 内运行时自动隐藏。
