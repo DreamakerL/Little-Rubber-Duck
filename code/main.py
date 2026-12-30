@@ -500,6 +500,7 @@ class AISettingsDialog(QDialog):
         self.api_key_edit.setPlaceholderText("本地 Ollama 可留空，其余服务商请填写 API Key")
         self.toggle_key_btn = QPushButton("显示")
         self.toggle_key_btn.setFixedWidth(56)
+        self.toggle_key_btn.setAutoDefault(False)
         self.toggle_key_btn.clicked.connect(self._toggle_api_key_visibility)
         key_row.addWidget(self.api_key_edit, 1)
         key_row.addWidget(self.toggle_key_btn)
@@ -517,6 +518,7 @@ class AISettingsDialog(QDialog):
         reset_prompt_row = QHBoxLayout()
         reset_prompt_row.addStretch(1)
         reset_prompt_btn = QPushButton("恢复默认人设")
+        reset_prompt_btn.setAutoDefault(False)
         reset_prompt_btn.clicked.connect(self.system_prompt_edit.clear)
         reset_prompt_row.addWidget(reset_prompt_btn)
         prompt_col.addWidget(self.system_prompt_edit)
@@ -534,12 +536,15 @@ class AISettingsDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
         self.test_btn = QPushButton("测试连接")
+        self.test_btn.setAutoDefault(False)
         self.test_btn.clicked.connect(self.on_test_connection)
         btn_row.addWidget(self.test_btn)
         btn_row.addStretch(1)
         cancel_btn = QPushButton("取消")
+        cancel_btn.setAutoDefault(False)
         cancel_btn.clicked.connect(self.reject)
         self.save_btn = QPushButton("保存")
+        self.save_btn.setDefault(True)
         self.save_btn.setStyleSheet(
             "QPushButton { background:#FFE28A; border:1px solid #D49B1A;"
             "  border-radius:8px; padding:5px 14px; color:#2B2112; font-weight:bold; }"
@@ -710,6 +715,9 @@ class ChatDialog(QDialog):
         bottom.addWidget(self.input)
         bottom.addWidget(self.send_btn)
         root.addLayout(bottom)                                                      # 将这两个控件塞入bottom盒子，再将bottom盒子作为子盒子塞入root
+        for btn in (self.mode_btn, clear_btn, self.send_btn):
+            btn.setAutoDefault(False)                                               # 禁止 QDialog 默认按钮劫持回车键（避免按 Enter 误触 mode_btn 弹出 AI 配置窗或重复发送）
+            btn.setDefault(False)
         self.refresh_mode_badge()
         """
         注意区分addLayout和addWidget：塞入布局盒子用前者，塞入控件用后者
@@ -868,6 +876,9 @@ class DebugDialog(QDialog):
         bottom.addWidget(self.input)
         bottom.addWidget(self.send_btn)
         root.addLayout(bottom)
+        for btn in (self.mode_btn, aha_btn, reset_btn, clear_btn, self.send_btn):
+            btn.setAutoDefault(False)                                               # 禁止 QDialog 默认按钮劫持回车键（确保按 Enter 只触发输入框发送消息）
+            btn.setDefault(False)
         self.refresh_mode_badge()
 
     def refresh_mode_badge(self):

@@ -158,6 +158,66 @@ class DuckUITests(unittest.TestCase):
         finally:
             dlg.close()
 
+    def test_enter_key_in_chat_and_debug_sends_once_without_opening_ai_settings(self):
+        server = self._start_mock_server()
+        server.reply_text = "回车发送成功"
+        win = duck_main.DuckWindow(settings_path=self._settings_path)
+        self.addCleanup(win.close)
+
+        for label, opener, key in (
+            ("chat-return", win.open_chat_window, Qt.Key_Return),
+            ("chat-enter", win.open_chat_window, Qt.Key_Enter),
+            ("debug-return", win.open_debug_window, Qt.Key_Return),
+            ("debug-enter", win.open_debug_window, Qt.Key_Enter),
+        ):
+            with self.subTest(case=label):
+                dlg = opener()
+                self.app.processEvents()
+
+                # Reproduce user flow: click mode_btn to configure & save API, then press Enter in input
+                dlg.mode_btn.click()
+                self.app.processEvents()
+                ai_dlg = win.ai_win
+                self.assertIsNotNone(ai_dlg)
+                self.assertTrue(ai_dlg.isVisible())
+                ai_dlg.preset_combo.setCurrentIndex(ai_dlg.preset_combo.findData("custom"))
+                ai_dlg.protocol_combo.setCurrentIndex(ai_dlg.protocol_combo.findData("openai_chat"))
+                ai_dlg.base_url_edit.setText(server.base_url)
+                ai_dlg.api_key_edit.setText("sk-enter-test")
+                ai_dlg.model_edit.setText("mock-model")
+                ai_dlg.enabled_check.setChecked(True)
+                ai_dlg.save_btn.click()
+                self.app.processEvents()
+                self.assertFalse(ai_dlg.isVisible())
+
+                req_before = len(server.requests)
+                dlg.input.setFocus()
+                dlg.input.setText(f"测试消息-{label}")
+                self.app.processEvents()
+                QTest.keyClick(dlg.input, key)
+                self.app.processEvents()
+
+                self.assertFalse(
+                    ai_dlg.isVisible(),
+                    f"{label}: pressing Enter in input unexpectedly re-opened AISettingsDialog!",
+                )
+                self.assertTrue(
+                    _wait_until(lambda: dlg._pending_request_id is None and not dlg._workers)
+                )
+                self.assertEqual(
+                    len(server.requests),
+                    req_before + 1,
+                    f"{label}: pressing Enter should send exactly once",
+                )
+                self.assertIn(f"我：测试消息-{label}", dlg.box.toPlainText())
+                self.assertIn("小黄鸭：回车发送成功", dlg.box.toPlainText())
+
+                # Pressing Enter on empty input must also never trigger mode_btn or other toolbar buttons
+                QTest.keyClick(dlg.input, key)
+                self.app.processEvents()
+                self.assertFalse(ai_dlg.isVisible())
+                self.assertEqual(len(server.requests), req_before + 1)
+
     def test_debug_dialog_clear_history_preserves_step(self):
         engine = DialogueEngine()
         dlg = duck_main.DebugDialog(engine)
