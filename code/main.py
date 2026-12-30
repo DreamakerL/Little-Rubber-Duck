@@ -1,9 +1,10 @@
 """
- 4 个彼此独立、职责单一的窗口类：
-1. SpeechBubble : 头顶无焦点悬浮气泡
-2. ChatDialog   : 独立普通聊天窗口
-3. DebugDialog  : 独立小黄鸭调试窗口
-4. DuckWindow   : 透明置顶小黄鸭主窗
+ 5 个彼此独立、职责单一的窗口类：
+1. SpeechBubble   : 头顶无焦点悬浮气泡
+2. ChatDialog     : 独立普通聊天窗口
+3. DebugDialog    : 独立小黄鸭调试窗口
+4. WardrobeDialog : 自由换装衣橱窗口
+5. DuckWindow     : 透明置顶小黄鸭主窗
 """
 
 import math
@@ -22,7 +23,7 @@ Qt是核心常量命名空间，存放窗口标志、鼠标按键、图片缩放
 QTimer负责计时，单位是ms，涉及对象实例化、信号连接、一次性模式
 Signal负责自定义广播，支持定义类属性广播以及传入类型参数，例如Signal(str)
 """
-from PySide6.QtGui import QAction, QActionGroup, QFont, QGuiApplication, QIcon, QImageReader, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QFont, QGuiApplication, QIcon, QImageReader, QPainter, QPixmap
 """
 QPixmap负责处理图片对象，涉及到类型转换和字典存储
 QIcon负责加载程序和窗口图标，涉及嵌套函数调用
@@ -32,7 +33,7 @@ QAction负责菜单中的可点击动作，例如皮肤按钮、开启勿扰等�
 QActionGroup负责单选互斥编组，例如五套皮肤只能选一套，选中一套自动取消旧皮肤的勾
 """
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QHBoxLayout, QLabel, QLayout,
+    QApplication, QButtonGroup, QDialog, QHBoxLayout, QLabel, QLayout,
     QLineEdit, QMenu, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 """
@@ -49,12 +50,27 @@ QMenu创建右键弹出的菜单
 """
 
 from duck_brain import INTERVALS, PET_RESPONSES, SKINS, DialogueEngine, LifeScheduler
+from settings_store import load_settings, save_settings
+from wardrobe import (
+    COATS,
+    DEFAULT_WARDROBE,
+    FACEWEARS,
+    HEADWEARS,
+    NECKWEARS,
+    WardrobeState,
+    random_wardrobe,
+)
 
 DUCK_SIZE = 150
+WARDROBE_PREVIEW_SIZE = 180
 POMODORO_MINUTES = 25                                                               # 番茄钟默认专注时长（分钟）
 APPEARANCE_MODES = {                                                                # 小黄鸭外观风格字典（静态 PNG / 摇摆 GIF）
     "png": "经典静态（PNG）",
     "gif": "摇摆动图（GIF）",
+}
+WARDROBE_MODE_LABELS = {
+    "png": "经典静态 PNG",
+    "gif": "摇摆动图 GIF",
 }
 
 
@@ -76,6 +92,91 @@ def load_gif_frames(gif_path, size=DUCK_SIZE):                                  
         pix = QPixmap.fromImage(img).scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         frames.append(pix)
     return frames, delay
+
+
+def compose_layers(layers, size=DUCK_SIZE):                                         # 按传入顺序叠加多层透明 QPixmap（毛色 → 颈饰 → 脸饰 → 头饰）
+    canvas = QPixmap(size, size)
+    canvas.fill(Qt.transparent)
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    for layer in layers:
+        if layer is not None and not layer.isNull():
+            painter.drawPixmap(0, 0, size, size, layer)
+    painter.end()
+    return canvas
+
+
+def _wardrobe_layer_names():
+    names = []
+    for coat in COATS:
+        names.append(f"coat_{coat}")
+        names.append(f"coat_{coat}_happy")
+    for key in HEADWEARS:
+        if key != "none":
+            names.append(f"head_{key}")
+    for key in FACEWEARS:
+        if key != "none":
+            names.append(f"face_{key}")
+    for key in NECKWEARS:
+        if key != "none":
+            names.append(f"neck_{key}")
+    return tuple(names)
+
+
+class WardrobeRenderer:
+    """预加载 18 张分层 PNG 与 18 份分层 GIF，并按槽位顺序实时合成。"""
+
+    def __init__(self, size=DUCK_SIZE):
+        self.size = size
+        self.png_layers = {}
+        self.gif_layers = {}
+        self.gif_delay_ms = 50
+        for name in _wardrobe_layer_names():
+            png_path = resource_path(f"assets/wardrobe/png/{name}.png")
+            if png_path.exists():
+                pix = QPixmap(str(png_path))
+                if not pix.isNull():
+                    self.png_layers[name] = pix.scaled(
+                        size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                    )
+            gif_path = resource_path(f"assets/wardrobe/gif/{name}.gif")
+            if gif_path.exists():
+                frames, delay = load_gif_frames(gif_path, size)
+                if frames:
+                    self.gif_layers[name] = frames
+                    if name == "coat_yellow":
+                        self.gif_delay_ms = delay
+
+    def _layer_keys(self, state: WardrobeState, is_happy: bool = False):
+        keys = [f"coat_{state.coat}_happy" if is_happy else f"coat_{state.coat}"]
+        if state.neckwear != "none":
+            keys.append(f"neck_{state.neckwear}")
+        vis_face = state.visible_facewear(is_happy)
+        if vis_face != "none":
+            keys.append(f"face_{vis_face}")
+        if state.headwear != "none":
+            keys.append(f"head_{state.headwear}")
+        return keys
+
+    def compose_state_png(self, state: WardrobeState, is_happy: bool = False):
+        layers = [self.png_layers.get(key) for key in self._layer_keys(state, is_happy)]
+        return compose_layers(layers, size=self.size)
+
+    def compose_state_gif(self, state: WardrobeState, is_happy: bool = False):
+        frame_lists = [
+            self.gif_layers.get(key) for key in self._layer_keys(state, is_happy)
+        ]
+        frame_lists = [frames for frames in frame_lists if frames]
+        if not frame_lists:
+            return []
+        frame_count = len(frame_lists[0])
+        return [
+            compose_layers(
+                [frames[idx % len(frames)] for frames in frame_lists],
+                size=self.size,
+            )
+            for idx in range(frame_count)
+        ]
 
 
 def play_chime(filename="chime.wav"):                                               # 异步播放 assets/ 下轻柔的“叮~”提示音（SND_ASYNC 不阻塞主界面事件循环）
@@ -303,19 +404,252 @@ class DebugDialog(QDialog):
         self.box.clear()
         self.input.setFocus()                                                       # 手动清空调试消息记录（保留当前调试步骤，不打断思路）
 
+
+class WardrobeDialog(QDialog):
+    """自由换装衣橱窗口：支持 3 种毛色 + 4 层饰品实时混搭与动图预览。"""
+
+    def __init__(
+        self,
+        initial_state: WardrobeState,
+        appearance_mode: str,
+        renderer: WardrobeRenderer,
+        on_state_changed=None,
+        on_mode_changed=None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.renderer = renderer
+        self.on_state_changed = on_state_changed
+        self.on_mode_changed = on_mode_changed
+        self._state = None
+        self._appearance_mode = "png"
+        self._preview_png = QPixmap()
+        self._preview_gif_frames = []
+        self._preview_frame_idx = 0
+
+        self.setWindowTitle("小黄鸭自由换装衣橱")
+        self.setStyleSheet(
+            "QDialog { background:#FFFCF2; }"
+            "QLabel { color:#332A1E; }"
+            "QPushButton { background:#FFFFFF; border:1px solid #E5D4A6; border-radius:8px;"
+            "  padding:5px 10px; color:#332A1E; }"
+            "QPushButton:hover { background:#FFF5D6; border-color:#E8B943; }"
+            "QPushButton:checked { background:#FFE28A; border:1px solid #D49B1A;"
+            "  color:#2B2112; font-weight:bold; }"
+        )
+
+        self.preview_timer = QTimer(self)
+        self.preview_timer.timeout.connect(self._advance_preview_frame)
+
+        root = QHBoxLayout(self)
+        root.setSpacing(16)
+        root.setContentsMargins(16, 16, 16, 16)
+
+        # 左侧实时预览栏
+        left = QVBoxLayout()
+        left.setSpacing(10)
+        self.preview_label = QLabel()
+        self.preview_label.setFixedSize(WARDROBE_PREVIEW_SIZE, WARDROBE_PREVIEW_SIZE)
+        self.preview_label.setAlignment(Qt.AlignCenter)
+        self.preview_label.setStyleSheet(
+            "background:#FFFDF5; border:2px solid #F0C44B; border-radius:16px;"
+        )
+        left.addWidget(self.preview_label, alignment=Qt.AlignHCenter)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(6)
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.setExclusive(True)
+        self.mode_buttons = {}
+        for mode_key, mode_label in WARDROBE_MODE_LABELS.items():
+            btn = QPushButton(mode_label)
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _c=False, m=mode_key: self._apply_mode(m))
+            self.mode_group.addButton(btn)
+            self.mode_buttons[mode_key] = btn
+            mode_row.addWidget(btn)
+        left.addLayout(mode_row)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(6)
+        random_btn = QPushButton("随机搭配")
+        random_btn.clicked.connect(lambda: self._apply_state(random_wardrobe()))
+        default_btn = QPushButton("恢复默认")
+        default_btn.clicked.connect(lambda: self._apply_state(DEFAULT_WARDROBE))
+        action_row.addWidget(random_btn)
+        action_row.addWidget(default_btn)
+        left.addLayout(action_row)
+        left.addStretch(1)
+        root.addLayout(left)
+
+        # 右侧预设与 4 层槽位按钮区
+        right = QVBoxLayout()
+        right.setSpacing(10)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(6)
+        preset_label = QLabel("5 套经典预设")
+        preset_label.setFixedWidth(78)
+        preset_row.addWidget(preset_label)
+        self.preset_group = QButtonGroup(self)
+        self.preset_group.setExclusive(True)
+        self.preset_buttons = {}
+        for key, label in SKINS.items():
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.clicked.connect(
+                lambda _c=False, k=key: self._apply_state(WardrobeState.from_preset(k))
+            )
+            self.preset_group.addButton(btn)
+            self.preset_buttons[key] = btn
+            preset_row.addWidget(btn)
+        preset_row.addStretch(1)
+        right.addLayout(preset_row)
+
+        self.slot_groups = {}
+        self.slot_buttons = {}
+        slot_defs = (
+            ("coat", "毛色", COATS),
+            ("headwear", "头饰", HEADWEARS),
+            ("facewear", "脸部配饰", FACEWEARS),
+            ("neckwear", "颈部服饰", NECKWEARS),
+        )
+        for slot_name, title, options in slot_defs:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            lbl = QLabel(title)
+            lbl.setFixedWidth(78)
+            row.addWidget(lbl)
+            group = QButtonGroup(self)
+            group.setExclusive(True)
+            buttons = {}
+            for opt_key, opt_label in options.items():
+                btn = QPushButton(opt_label)
+                btn.setCheckable(True)
+                btn.clicked.connect(
+                    lambda _c=False, s=slot_name, v=opt_key: self._apply_slot(s, v)
+                )
+                group.addButton(btn)
+                buttons[opt_key] = btn
+                row.addWidget(btn)
+            row.addStretch(1)
+            self.slot_groups[slot_name] = group
+            self.slot_buttons[slot_name] = buttons
+            right.addLayout(row)
+
+        right.addStretch(1)
+        root.addLayout(right)
+
+        self.sync_state(initial_state, appearance_mode)
+
+    def _set_group_checked(self, group, buttons, active_key):
+        was_exclusive = group.exclusive()
+        group.setExclusive(False)
+        for key, btn in buttons.items():
+            btn.blockSignals(True)
+            btn.setChecked(key == active_key)
+            btn.blockSignals(False)
+        group.setExclusive(was_exclusive)
+
+    def _refresh_preview(self):
+        if self._appearance_mode == "gif" and self._preview_gif_frames:
+            pix = self._preview_gif_frames[
+                self._preview_frame_idx % len(self._preview_gif_frames)
+            ]
+        else:
+            pix = self._preview_png
+        self.preview_label.setPixmap(pix)
+
+    def _sync_preview_timer(self):
+        if (
+            self.isVisible()
+            and self._appearance_mode == "gif"
+            and self._preview_gif_frames
+        ):
+            if not self.preview_timer.isActive():
+                self.preview_timer.start(self.renderer.gif_delay_ms)
+        else:
+            self.preview_timer.stop()
+
+    def _advance_preview_frame(self):
+        if not self._preview_gif_frames:
+            return
+        self._preview_frame_idx = (self._preview_frame_idx + 1) % len(
+            self._preview_gif_frames
+        )
+        self.preview_label.setPixmap(self._preview_gif_frames[self._preview_frame_idx])
+
+    def sync_state(self, state: WardrobeState, appearance_mode: str):
+        state_changed = self._state != state
+        self._state = state
+        self._appearance_mode = (
+            appearance_mode if appearance_mode in WARDROBE_MODE_LABELS else "png"
+        )
+        if state_changed:
+            self._preview_png = self.renderer.compose_state_png(state, is_happy=False)
+            self._preview_gif_frames = self.renderer.compose_state_gif(
+                state, is_happy=False
+            )
+            self._preview_frame_idx = 0
+
+        self._set_group_checked(self.mode_group, self.mode_buttons, self._appearance_mode)
+        self._set_group_checked(
+            self.preset_group, self.preset_buttons, state.matching_preset()
+        )
+        for slot_name in ("coat", "headwear", "facewear", "neckwear"):
+            self._set_group_checked(
+                self.slot_groups[slot_name],
+                self.slot_buttons[slot_name],
+                getattr(state, slot_name),
+            )
+        self._refresh_preview()
+        self._sync_preview_timer()
+
+    def _apply_state(self, state: WardrobeState):
+        if self.on_state_changed is not None:
+            self.on_state_changed(state)
+        self.sync_state(state, self._appearance_mode)
+
+    def _apply_slot(self, slot_name: str, value: str):
+        data = self._state.to_dict()
+        data[slot_name] = value
+        self._apply_state(WardrobeState.from_dict(data))
+
+    def _apply_mode(self, mode: str):
+        if self.on_mode_changed is not None:
+            self.on_mode_changed(mode)
+        self.sync_state(self._state, mode)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_preview_timer()
+
+    def hideEvent(self, event):
+        self.preview_timer.stop()
+        super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self.preview_timer.stop()
+        super().closeEvent(event)
+
+
 class DuckWindow(QWidget):
     """桌面透明置顶小黄鸭主窗口。"""
 
     closed = Signal()                                                               # 无参频道，退出时发送
 
-    def __init__(self):
+    def __init__(self, settings_path=None):
         super().__init__()
-        self.skin = "classic"
-        self.appearance_mode = "png"                                                # 外观模式："png"（默认静态皮肤）或 "gif"（摇摆动图皮肤）
+        self.settings_path = settings_path
+        cfg = load_settings(self.settings_path)
+        self.wardrobe = WardrobeState.from_dict(cfg["wardrobe"])
+        self.skin = self.wardrobe.matching_preset() or "custom"
+        self.appearance_mode = cfg["appearance_mode"]                               # 外观模式："png"（默认静态皮肤）或 "gif"（摇摆动图皮肤）
         self.is_happy = False                                                       # 当前是否处于摸头/顿悟的 2 秒开心状态
-        self.interval = 1800
-        self.dnd = False
-        self.sound_enabled = True                                                   # 是否开启轻柔提示音效（默认开启，右键可随时关闭）
+        self.interval = cfg["interval"]
+        self.dnd = cfg["dnd"]
+        self.sound_enabled = cfg["sound_enabled"]                                   # 是否开启轻柔提示音效（默认开启，右键可随时关闭）
+        self.ai_raw_config = dict(cfg["ai"])                                        # 保留配置中的 ai 字段，确保后续 Task 4 无缝衔接
         self.engine = DialogueEngine()
         self.scheduler = LifeScheduler(rest_minutes=45)                             # 初始化实例属性：皮肤、主动对话间隔(秒)、勿扰(默认关)、对话引擎(创建对话类实例)、作息提醒间隔(创建日程类实例)
 
@@ -324,24 +658,39 @@ class DuckWindow(QWidget):
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground, True)                        # 设置标题、固定的大小、特性(无边框、置顶、工具)、属性(透明背景)
 
-        self.pixmaps = {}                                                           # 意义在于启动时把 6 张透明 PNG 读进字典，换装和摸头瞬间切换，先存入内存，调用起来更快
-        self.gif_frames = {}                                                        # 同步预解码 6 套透明 GIF 装扮帧序列，GIF 模式下换装不断拍、无白边闪烁
-        self.gif_delay_ms = 50
+        self.wardrobe_renderer = WardrobeRenderer(DUCK_SIZE)
+        self.pixmaps = {}                                                           # 预合成并缓存 5 套经典预设 + 黄色 happy，保证切换瞬间完成且向后兼容
+        self.gif_frames = {}                                                        # 同步预合成 5 套经典预设 + 黄色 happy 的 12 帧透明 GIF 序列
+        self.gif_delay_ms = self.wardrobe_renderer.gif_delay_ms
         self.gif_frame_idx = 0
-        for key in (*SKINS.keys(), "happy"):                                        # *拆包，拿到SKINS字典中的所有键，
-            pix = QPixmap(str(resource_path(f"assets/duck_{key}.png")))             # 对每个key拿到相应的图片并成对添入字典，pix是一个QPixmap(像素图)实例，传入图片路径，自带.scaled缩放方法
-            self.pixmaps[key] = pix.scaled(DUCK_SIZE, DUCK_SIZE, Qt.KeepAspectRatio, Qt.SmoothTransformation) # scaled方法传入四个参数，X、Y、保持比例、平滑转换(抗锯齿)
-            gif_path = resource_path(f"assets/duck_{key}.gif")
-            if gif_path.exists():
-                frames, delay = load_gif_frames(gif_path, DUCK_SIZE)
-                if frames:
-                    self.gif_frames[key] = frames
-                    if key == "classic":
-                        self.gif_delay_ms = delay
+        for key in SKINS.keys():
+            preset_state = WardrobeState.from_preset(key)
+            self.pixmaps[key] = self.wardrobe_renderer.compose_state_png(
+                preset_state, is_happy=False
+            )
+            frames = self.wardrobe_renderer.compose_state_gif(
+                preset_state, is_happy=False
+            )
+            if frames:
+                self.gif_frames[key] = frames
+        self.pixmaps["happy"] = self.wardrobe_renderer.compose_state_png(
+            DEFAULT_WARDROBE, is_happy=True
+        )
+        happy_frames = self.wardrobe_renderer.compose_state_gif(
+            DEFAULT_WARDROBE, is_happy=True
+        )
+        if happy_frames:
+            self.gif_frames["happy"] = happy_frames
+
+        self.active_png_normal = self.pixmaps["classic"]
+        self.active_png_happy = self.pixmaps["happy"]
+        self.active_gif_normal = self.gif_frames.get("classic", [])
+        self.active_gif_happy = self.gif_frames.get("happy", [])
+        self._rebuild_active_composites()
 
         self.label = QLabel(self)                                                   # 将self直接传入QLabel，再传入照片后直接让小黄鸭图片铺满窗口本身，setPixmap方法设置像素图
         self.label.setFixedSize(DUCK_SIZE, DUCK_SIZE)
-        self.label.setPixmap(self.pixmaps[self.skin])                               # label自身是空白展示框，塞文本显示文本，塞图片显示图片，且设置成与图片同样大小，确保图片完全占满
+        self._refresh_duck_display()
     
         self.press_pos = None
         self.drag_offset = None
@@ -350,7 +699,8 @@ class DuckWindow(QWidget):
         self.bubble = SpeechBubble()                                                
         self.bubble.clicked.connect(self.open_chat_window)                          # 随实例创建一个SpeechBubble类实例，并将.open_chat_window方法与clicked频道关联，当bubble触发emit时自动将参数传入此方法
         self.chat_win = None
-        self.debug_win = None                             
+        self.debug_win = None
+        self.wardrobe_win = None
     # Attention:connect只起关联作用，将一个方法(动作)和一个信号(signal)联系起来，区别在于Qt内置的signal达成时自动执行emit()，从而调用信号connect的方法
     
 
@@ -360,6 +710,8 @@ class DuckWindow(QWidget):
 
         self.gif_timer = QTimer(self)                                               # 仅在 GIF 外观模式下启动的逐帧刷新闹钟，PNG 模式下关闭以节省资源
         self.gif_timer.timeout.connect(self._advance_gif_frame)
+        if self.appearance_mode == "gif" and self.active_gif_normal:
+            self.gif_timer.start(self.gif_delay_ms)
 
         self.remind_timer = QTimer(self)
         self.remind_timer.timeout.connect(self.on_remind)
@@ -373,20 +725,60 @@ class DuckWindow(QWidget):
         sr = QGuiApplication.primaryScreen().availableGeometry()
         self.move(sr.right() - DUCK_SIZE - 28, sr.bottom() - DUCK_SIZE - 28)        # 初始化窗口位置
 
-    def _active_skin_key(self):
-        return "happy" if self.is_happy else self.skin
+    def _rebuild_active_composites(self):
+        preset = self.wardrobe.matching_preset()
+        if preset and preset in self.pixmaps:
+            self.active_png_normal = self.pixmaps[preset]
+            self.active_gif_normal = self.gif_frames.get(preset, [])
+        else:
+            self.active_png_normal = self.wardrobe_renderer.compose_state_png(
+                self.wardrobe, is_happy=False
+            )
+            self.active_gif_normal = self.wardrobe_renderer.compose_state_gif(
+                self.wardrobe, is_happy=False
+            )
+
+        is_bare_yellow_happy = (
+            self.wardrobe.coat == "yellow"
+            and self.wardrobe.headwear == "none"
+            and self.wardrobe.neckwear == "none"
+            and self.wardrobe.visible_facewear(True) == "none"
+        )
+        if is_bare_yellow_happy and "happy" in self.pixmaps:
+            self.active_png_happy = self.pixmaps["happy"]
+            self.active_gif_happy = self.gif_frames.get("happy", [])
+        else:
+            self.active_png_happy = self.wardrobe_renderer.compose_state_png(
+                self.wardrobe, is_happy=True
+            )
+            self.active_gif_happy = self.wardrobe_renderer.compose_state_gif(
+                self.wardrobe, is_happy=True
+            )
+
+    def _save_settings(self):
+        save_settings(
+            {
+                "skin": self.wardrobe.matching_preset() or "classic",
+                "wardrobe": self.wardrobe.to_dict(),
+                "appearance_mode": self.appearance_mode,
+                "interval": self.interval,
+                "dnd": self.dnd,
+                "sound_enabled": self.sound_enabled,
+                "ai": dict(self.ai_raw_config),
+            },
+            self.settings_path,
+        )
 
     def _refresh_duck_display(self):                                                # 根据当前外观模式（PNG/GIF）和装扮统一刷新小黄鸭画面
-        key = self._active_skin_key()
-        if self.appearance_mode == "gif" and key in self.gif_frames:
-            frames = self.gif_frames[key]
+        frames = self.active_gif_happy if self.is_happy else self.active_gif_normal
+        if self.appearance_mode == "gif" and frames:
             self.label.setPixmap(frames[self.gif_frame_idx % len(frames)])
         else:
-            self.label.setPixmap(self.pixmaps[key])
+            pix = self.active_png_happy if self.is_happy else self.active_png_normal
+            self.label.setPixmap(pix)
 
     def _advance_gif_frame(self):                                                   # GIF 模式下推进到下一帧
-        key = self._active_skin_key()
-        frames = self.gif_frames.get(key)
+        frames = self.active_gif_happy if self.is_happy else self.active_gif_normal
         if not frames:
             return
         self.gif_frame_idx = (self.gif_frame_idx + 1) % len(frames)
@@ -396,18 +788,29 @@ class DuckWindow(QWidget):
         if mode not in APPEARANCE_MODES:
             return
         self.appearance_mode = mode
-        if mode == "gif" and self.gif_frames:
+        if mode == "gif" and self.active_gif_normal:
             if not self.gif_timer.isActive():
                 self.gif_timer.start(self.gif_delay_ms)
         else:
             self.gif_timer.stop()
         self._refresh_duck_display()
+        if self.wardrobe_win is not None:
+            self.wardrobe_win.sync_state(self.wardrobe, self.appearance_mode)
+        self._save_settings()
 
-    def set_skin(self, key):
-        self.skin = key
+    def set_wardrobe(self, state: WardrobeState):
+        self.wardrobe = state
+        self.skin = state.matching_preset() or "custom"
         self.is_happy = False
         self.happy_timer.stop()
-        self._refresh_duck_display()                                                # 切换皮肤方法（PNG/GIF 模式通用，GIF 下保留当前帧不断拍）
+        self._rebuild_active_composites()
+        self._refresh_duck_display()
+        if self.wardrobe_win is not None:
+            self.wardrobe_win.sync_state(self.wardrobe, self.appearance_mode)
+        self._save_settings()
+
+    def set_skin(self, key):
+        self.set_wardrobe(WardrobeState.from_preset(key))                           # 切换经典预设装扮（委托给自由换装状态，保留 GIF 节拍）
 
     def show_happy(self):
         self.is_happy = True
@@ -450,6 +853,21 @@ class DuckWindow(QWidget):
         self.debug_win.open_debug()
         return self.debug_win                                                       # 只初次触发时新建并连接一次show_happy
     # aha_btn被click，自动发送信号触发.on_aha方法，进而发送aha_triggered触发.show_happy换皮肤
+
+    def open_wardrobe_dialog(self):
+        if self.wardrobe_win is None:
+            self.wardrobe_win = WardrobeDialog(
+                self.wardrobe,
+                self.appearance_mode,
+                self.wardrobe_renderer,
+                on_state_changed=self.set_wardrobe,
+                on_mode_changed=self.set_appearance_mode,
+            )
+        self.wardrobe_win.sync_state(self.wardrobe, self.appearance_mode)
+        self.wardrobe_win.show()
+        self.wardrobe_win.raise_()
+        self.wardrobe_win.activateWindow()
+        return self.wardrobe_win
 
     """
     下面为鼠标与窗口事件回调，与上文业务方法区分：
@@ -507,12 +925,14 @@ class DuckWindow(QWidget):
 
         skin_menu = menu.addMenu("切换装扮")
         skin_group = QActionGroup(skin_menu)                                        # 在创建Qt实例时传其他实例是将内存托管给后者，后者存在与否与前者直接关联
+        current_preset = self.wardrobe.matching_preset()
         for key, name in SKINS.items():
             act = QAction(name, skin_menu, checkable=True)                          # 这里传skin_menu理由同上，仅用作生死捆绑
-            act.setChecked(self.skin == key)                                        # 检测到当前装扮对应的key自动在相应的act后打勾
+            act.setChecked(current_preset == key)                                   # 检测到当前装扮对应的preset自动在相应的act后打勾
             act.triggered.connect(lambda _c=False, k=key: self.set_skin(k))         # 把点击信号连到单行lambda，点击该项时才执行set_skin(k) lambda是匿名单行小函数：_c=False用来接住triggered信号自带的bool勾选值，k=key用来在循环当场锁定本轮的装扮名（防止lambda延迟绑定导致全变成最后一套）
             skin_group.addAction(act)
             skin_menu.addAction(act)                                                # 先把选项传给skin_group作为互斥组，再传skin_menu确保在子菜单中显示出来
+        menu.addAction("自由换装衣橱…", self.open_wardrobe_dialog)
 
         remind_menu = menu.addMenu("主动提醒设置")
         interval_group = QActionGroup(remind_menu)
@@ -545,14 +965,17 @@ class DuckWindow(QWidget):
     def set_interval(self, seconds):
         self.interval = seconds
         self.remind_timer.start(seconds * 1000)
+        self._save_settings()
 
     def set_dnd(self, dnd):
         self.dnd = dnd
         if dnd:
             self.bubble.hide()
+        self._save_settings()
 
     def set_sound_enabled(self, enabled):
         self.sound_enabled = enabled
+        self._save_settings()
 
     def toggle_pomodoro(self):                                                      # 开启或取消 25 分钟番茄钟
         if self.pomodoro_timer.isActive():
@@ -577,6 +1000,8 @@ class DuckWindow(QWidget):
             self.chat_win.close()
         if self.debug_win is not None:
             self.debug_win.close()
+        if self.wardrobe_win is not None:
+            self.wardrobe_win.close()
         self.closed.emit()
         super().closeEvent(event)                                                  # 先停闹钟、关气泡和已打开的子窗、发射closed信号触发app.quit，最后交给父类QWidget完成窗口关闭收尾
 
