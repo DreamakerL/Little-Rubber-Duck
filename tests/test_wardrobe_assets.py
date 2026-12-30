@@ -1,4 +1,4 @@
-"""Asset integrity, beanie head-tracking, quack layers, SFX, and corpus export tests."""
+"""Asset integrity, beanie head-tracking, Pomodoro SFX, and corpus export tests."""
 import json
 import sys
 import unittest
@@ -24,9 +24,6 @@ COAT_LAYERS = (
     "coat_yellow_happy",
     "coat_white_happy",
     "coat_black_happy",
-    "coat_yellow_quack",
-    "coat_white_quack",
-    "coat_black_quack",
 )
 HEAD_LAYERS = ("head_crown", "head_beanie", "head_sprout", "head_halo")
 FACE_LAYERS = ("face_sunglasses", "face_glasses", "face_pixel_shades", "face_blush")
@@ -61,8 +58,8 @@ class WardrobeAssetTests(unittest.TestCase):
             self.assertTrue(png_path.is_file(), f"Missing PNG source master: {png_path}")
             self.assertGreater(png_path.stat().st_size, 1000)
 
-    def test_all_21_png_layers_exist_and_match_mobile_copies(self):
-        self.assertEqual(len(ALL_LAYERS), 21)
+    def test_all_18_png_layers_exist_and_match_mobile_copies(self):
+        self.assertEqual(len(ALL_LAYERS), 18)
         for name in ALL_LAYERS:
             code_png = PNG_DIR / f"{name}.png"
             mobile_png = MOBILE_PNG_DIR / f"{name}.png"
@@ -164,7 +161,7 @@ class WardrobeAssetTests(unittest.TestCase):
         np.testing.assert_array_equal(cy_arr, classic_arr)
         np.testing.assert_array_equal(cyh_arr, happy_arr)
 
-        for name in ("coat_white", "coat_white_happy", "coat_white_quack"):
+        for name in ("coat_white", "coat_white_happy"):
             arr = np.array(Image.open(PNG_DIR / f"{name}.png").convert("RGBA"))
             opaque = arr[:, :, 3] > 240
             # Pure yellow body pixels should be gone
@@ -173,7 +170,7 @@ class WardrobeAssetTests(unittest.TestCase):
             white_body = opaque & (arr[:, :, 0] >= 245) & (arr[:, :, 1] >= 243) & (arr[:, :, 2] >= 238)
             self.assertGreater(int(white_body.sum()), 6000, f"{name} lacks white coat fill")
 
-        for name in ("coat_black", "coat_black_happy", "coat_black_quack"):
+        for name in ("coat_black", "coat_black_happy"):
             arr = np.array(Image.open(PNG_DIR / f"{name}.png").convert("RGBA"))
             opaque = arr[:, :, 3] > 240
             yellow_body = opaque & (arr[:, :, 0] > 235) & (arr[:, :, 1] > 205) & (arr[:, :, 2] < 95)
@@ -186,53 +183,14 @@ class WardrobeAssetTests(unittest.TestCase):
             )
             self.assertGreater(int(dark_body.sum()), 5000, f"{name} lacks midnight coat fill")
 
-    def test_quack_coats_have_open_mouth_interior_in_png_and_gif(self):
+    def test_quack_assets_removed(self):
+        self.assertFalse((CODE_DIR / "assets" / "quack.wav").exists())
+        self.assertFalse((MOBILE_ASSETS / "quack.wav").exists())
         for coat in ("yellow", "white", "black"):
-            normal_png = np.array(Image.open(PNG_DIR / f"coat_{coat}.png").convert("RGBA"))
-            quack_png = np.array(Image.open(PNG_DIR / f"coat_{coat}_quack.png").convert("RGBA"))
-            self.assertFalse(
-                np.array_equal(normal_png, quack_png),
-                f"coat_{coat}_quack.png must differ visually from coat_{coat}.png",
-            )
-            # Open mouth interior (crimson cavity + pink tongue) in beak area x=20..102, y=95..148
-            roi = quack_png[95:148, 20:102]
-            mouth_px = (
-                (roi[:, :, 3] > 200)
-                & (roi[:, :, 0].astype(int) > 120)
-                & (roi[:, :, 0].astype(int) - roi[:, :, 1].astype(int) > 55)
-                & (roi[:, :, 2].astype(int) > 30)
-            )
-            self.assertGreater(
-                int(mouth_px.sum()),
-                120,
-                f"coat_{coat}_quack.png missing visible open-mouth interior: {int(mouth_px.sum())}",
-            )
-
-            with Image.open(GIF_DIR / f"coat_{coat}.gif") as g_norm, Image.open(
-                GIF_DIR / f"coat_{coat}_quack.gif"
-            ) as g_quack:
-                norm_frames = [np.array(fr.convert("RGBA")) for fr in ImageSequence.Iterator(g_norm)]
-                quack_frames = [np.array(fr.convert("RGBA")) for fr in ImageSequence.Iterator(g_quack)]
-                self.assertEqual(len(quack_frames), 12)
-                for idx in range(12):
-                    self.assertFalse(
-                        np.array_equal(norm_frames[idx], quack_frames[idx]),
-                        f"coat_{coat}_quack.gif frame {idx} identical to normal",
-                    )
-                    fr = quack_frames[idx]
-                    # Open mouth interior (crimson cavity + rosy tongue) in upper head/beak region y=50..130
-                    head_roi = fr[50:130, 80:235]
-                    mouth_gif_px = (
-                        (head_roi[:, :, 3] > 200)
-                        & (head_roi[:, :, 0].astype(int) > 120)
-                        & (head_roi[:, :, 0].astype(int) - head_roi[:, :, 1].astype(int) > 55)
-                        & (head_roi[:, :, 2].astype(int) > 30)
-                    )
-                    self.assertGreater(
-                        int(mouth_gif_px.sum()),
-                        40,
-                        f"coat_{coat}_quack.gif frame {idx} missing visible open mouth: {int(mouth_gif_px.sum())}",
-                    )
+            self.assertFalse((PNG_DIR / f"coat_{coat}_quack.png").exists())
+            self.assertFalse((GIF_DIR / f"coat_{coat}_quack.gif").exists())
+            self.assertFalse((MOBILE_PNG_DIR / f"coat_{coat}_quack.png").exists())
+            self.assertFalse((MOBILE_SHEET_DIR / f"coat_{coat}_quack_sheet.png").exists())
 
     def test_gif_beanie_stays_centered_on_head_across_all_12_frames(self):
         with Image.open(GIF_DIR / "coat_yellow.gif") as base_g, Image.open(
@@ -283,7 +241,7 @@ class WardrobeAssetTests(unittest.TestCase):
                 f"Beanie vertical seating bobs across frames: span={depth_span:.2f}px ({depths})",
             )
 
-    def test_all_21_gif_layers_specs_and_transparency(self):
+    def test_all_18_gif_layers_specs_and_transparency(self):
         for name in ALL_LAYERS:
             gif_path = GIF_DIR / f"{name}.gif"
             self.assertTrue(gif_path.is_file(), f"Missing GIF layer: {gif_path}")
@@ -310,7 +268,7 @@ class WardrobeAssetTests(unittest.TestCase):
                     self.assertEqual(int(rgba[0, 0, 3]), 0, f"GIF {name} frame {idx} top-left not transparent")
                 self.assertEqual(len(frames), 12, f"GIF {name} frame count != 12")
 
-    def test_all_21_sprite_sheets_frame_locked_to_gifs(self):
+    def test_all_18_sprite_sheets_frame_locked_to_gifs(self):
         for name in ALL_LAYERS:
             sheet_path = MOBILE_SHEET_DIR / f"{name}_sheet.png"
             gif_path = GIF_DIR / f"{name}.gif"
@@ -348,10 +306,8 @@ class WardrobeAssetTests(unittest.TestCase):
         check_gifs = (
             "coat_yellow",
             "coat_yellow_happy",
-            "coat_yellow_quack",
             "coat_black",
             "coat_black_happy",
-            "coat_black_quack",
             "head_crown",
             "head_beanie",
             "head_sprout",
@@ -383,7 +339,7 @@ class WardrobeAssetTests(unittest.TestCase):
 
         # Check ALL 18 sprite sheets (excluding intentional bright white/cream layers coat_white*, head_halo)
         # and ALL matching static PNG layers have zero semi-transparent white halo contamination
-        light_layers = {"coat_white", "coat_white_happy", "coat_white_quack", "head_halo"}
+        light_layers = {"coat_white", "coat_white_happy", "head_halo"}
         for name in ALL_LAYERS:
             if name in light_layers:
                 continue
@@ -425,44 +381,32 @@ class WardrobeAssetTests(unittest.TestCase):
             with Image.open(path) as img:
                 self.assertEqual(img.size, size)
 
-        for wav in ("chime.wav", "chime_done.wav", "quack.wav", "pomodoro_start.wav"):
+        for wav in ("chime.wav", "chime_done.wav", "pomodoro_start.wav"):
             src = CODE_DIR / "assets" / wav
             dst = MOBILE_ASSETS / wav
             self.assertTrue(src.is_file(), f"Missing desktop audio: {src}")
             self.assertTrue(dst.is_file(), f"Missing mobile audio: {dst}")
             self.assertEqual(src.read_bytes(), dst.read_bytes(), f"Audio mismatch: {wav}")
 
-    def test_new_sfx_wav_specs_and_distinctness(self):
-        def _inspect_wav(path: Path):
-            with wave.open(str(path), "rb") as w:
-                sr = w.getframerate()
-                ch = w.getnchannels()
-                sw = w.getsampwidth()
-                nf = w.getnframes()
-                raw = np.frombuffer(w.readframes(nf), dtype=np.int16).astype(np.float64) / 32768.0
-            dur = nf / sr
-            rms_db = 20.0 * np.log10(max(float(np.sqrt(np.mean(raw ** 2))), 1e-9))
-            peak_db = 20.0 * np.log10(max(float(np.max(np.abs(raw))), 1e-9))
-            return sr, ch, sw, dur, rms_db, peak_db
-
-        quack_path = CODE_DIR / "assets" / "quack.wav"
+    def test_pomodoro_start_sfx_wav_specs_and_distinctness(self):
         pomo_path = CODE_DIR / "assets" / "pomodoro_start.wav"
-        self.assertTrue(quack_path.is_file())
         self.assertTrue(pomo_path.is_file())
 
-        sr, ch, sw, dur, rms_db, peak_db = _inspect_wav(quack_path)
-        self.assertEqual((sr, ch, sw), (44100, 1, 2))
-        self.assertGreaterEqual(dur, 0.12)
-        self.assertLessEqual(dur, 0.28)
-        self.assertGreater(rms_db, -28.0)
-        self.assertLess(peak_db, -0.5)
+        with wave.open(str(pomo_path), "rb") as w:
+            sr = w.getframerate()
+            ch = w.getnchannels()
+            sw = w.getsampwidth()
+            nf = w.getnframes()
+            raw = np.frombuffer(w.readframes(nf), dtype=np.int16).astype(np.float64) / 32768.0
+        dur = nf / sr
+        rms_db = 20.0 * np.log10(max(float(np.sqrt(np.mean(raw ** 2))), 1e-9))
+        peak_db = 20.0 * np.log10(max(float(np.max(np.abs(raw))), 1e-9))
 
-        sr2, ch2, sw2, dur2, rms2, peak2 = _inspect_wav(pomo_path)
-        self.assertEqual((sr2, ch2, sw2), (44100, 1, 2))
-        self.assertGreaterEqual(dur2, 0.25)
-        self.assertLessEqual(dur2, 0.80)
-        self.assertGreater(rms2, -30.0)
-        self.assertLess(peak2, -1.5)
+        self.assertEqual((sr, ch, sw), (44100, 1, 2))
+        self.assertGreaterEqual(dur, 0.25)
+        self.assertLessEqual(dur, 0.80)
+        self.assertGreater(rms_db, -30.0)
+        self.assertLess(peak_db, -1.5)
 
         self.assertNotEqual(pomo_path.read_bytes(), (CODE_DIR / "assets" / "chime.wav").read_bytes())
         self.assertNotEqual(pomo_path.read_bytes(), (CODE_DIR / "assets" / "chime_done.wav").read_bytes())

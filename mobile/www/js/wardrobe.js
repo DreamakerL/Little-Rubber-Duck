@@ -144,21 +144,13 @@ export function randomWardrobe(wardrobeMeta, rng = Math.random) {
   };
 }
 
-function resolveExpression(exprOrHappy) {
-  if (exprOrHappy === "quack") return "quack";
-  if (exprOrHappy === "happy" || exprOrHappy === true) return "happy";
-  return "normal";
-}
-
-export function layerNamesForState(state, exprOrHappy = false) {
+export function layerNamesForState(state, isHappy = false) {
   const normalized = normalizeWardrobe(state);
-  const expr = resolveExpression(exprOrHappy);
-  const suffix = expr === "happy" ? "_happy" : expr === "quack" ? "_quack" : "";
-  const layers = [`coat_${normalized.coat}${suffix}`];
+  const layers = [`coat_${normalized.coat}${isHappy ? "_happy" : ""}`];
   if (normalized.neckwear !== "none") {
     layers.push(`neck_${normalized.neckwear}`);
   }
-  const face = visibleFacewear(normalized, expr === "happy");
+  const face = visibleFacewear(normalized, isHappy);
   if (face !== "none") {
     layers.push(`face_${face}`);
   }
@@ -180,7 +172,6 @@ export class DuckStageRenderer {
     this._loading = new Map();
     this.wardrobe = { ...DEFAULT_WARDROBE };
     this.mode = "png";
-    this.expression = "normal";
     this.isHappy = false;
     this.frameIdx = 0;
     this._rafId = null;
@@ -245,22 +236,17 @@ export class DuckStageRenderer {
     return promise;
   }
 
-  async setState({ wardrobe, mode, isHappy, expression } = {}) {
+  async setState({ wardrobe, mode, isHappy } = {}) {
     if (this._destroyed) {
       return;
     }
 
     const nextWardrobe = wardrobe !== undefined ? normalizeWardrobe(wardrobe) : this.wardrobe;
     const nextMode = mode !== undefined ? (mode === "gif" ? "gif" : "png") : this.mode;
-    let nextExpr = this.expression;
-    if (expression !== undefined) {
-      nextExpr = resolveExpression(expression);
-    } else if (isHappy !== undefined) {
-      nextExpr = isHappy ? "happy" : "normal";
-    }
+    const nextHappy = isHappy !== undefined ? Boolean(isHappy) : this.isHappy;
 
     const gen = ++this._renderGen;
-    const layers = layerNamesForState(nextWardrobe, nextExpr);
+    const layers = layerNamesForState(nextWardrobe, nextHappy);
     const urls = layers.map((name) => this._urlForLayer(name, nextMode));
     await Promise.allSettled(urls.map((url) => this._loadImage(url)));
 
@@ -269,8 +255,7 @@ export class DuckStageRenderer {
     }
     this.wardrobe = nextWardrobe;
     this.mode = nextMode;
-    this.expression = nextExpr;
-    this.isHappy = nextExpr === "happy";
+    this.isHappy = nextHappy;
     this.renderFrame(this.frameIdx);
     if (this.mode === "gif") {
       this.start();
@@ -288,7 +273,7 @@ export class DuckStageRenderer {
     this.frameIdx = idx;
     this.ctx.clearRect(0, 0, this.size, this.size);
 
-    const layers = layerNamesForState(this.wardrobe, this.expression);
+    const layers = layerNamesForState(this.wardrobe, this.isHappy);
     for (const layerName of layers) {
       const img = this.cache.get(this._urlForLayer(layerName, this.mode));
       if (!img) {

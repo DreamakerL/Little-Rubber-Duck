@@ -9,7 +9,7 @@ from wardrobe import DEFAULT_WARDROBE, WardrobeState
 
 VALID_APPEARANCE_MODES = ("png", "gif")
 VALID_INTERVALS = (20, 900, 1800, 3600)
-VALID_LEFT_CLICK_ACTIONS = ("pet", "quack")
+VALID_DOUBLE_CLICK_ACTIONS = ("chat", "repeat", "pet")
 
 
 def default_settings_path() -> Path:
@@ -32,7 +32,7 @@ def default_settings() -> dict:
         "interval": 1800,
         "dnd": False,
         "sound_enabled": True,
-        "left_click_action": "pet",
+        "double_click_action": "chat",
         "ai": AIConfig().to_dict(),
     }
 
@@ -57,12 +57,9 @@ def _normalize_settings(data: dict) -> dict:
 
     dnd = data.get("dnd") if isinstance(data.get("dnd"), bool) else False
     sound_enabled = data.get("sound_enabled") if isinstance(data.get("sound_enabled"), bool) else True
-    raw_click = data.get("left_click_action")
-    left_click_action = (
-        raw_click
-        if isinstance(raw_click, str) and raw_click in VALID_LEFT_CLICK_ACTIONS
-        else "pet"
-    )
+    double_click_action = data.get("double_click_action")
+    if double_click_action not in VALID_DOUBLE_CLICK_ACTIONS:
+        double_click_action = "chat"
 
     return {
         "skin": wardrobe_state.matching_preset() or "classic",
@@ -71,7 +68,7 @@ def _normalize_settings(data: dict) -> dict:
         "interval": interval,
         "dnd": dnd,
         "sound_enabled": sound_enabled,
-        "left_click_action": left_click_action,
+        "double_click_action": double_click_action,
         "ai": AIConfig.from_dict(data.get("ai")).to_dict(),
     }
 

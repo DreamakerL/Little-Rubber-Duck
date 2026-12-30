@@ -16,7 +16,9 @@ CODE_DIR = Path(__file__).resolve().parent.parent / "code"
 if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 import main as duck_main
@@ -43,6 +45,16 @@ def _wait_until(predicate, timeout=3.0):
     if app is not None:
         app.processEvents()
     return bool(predicate())
+
+
+def _send_left_mouse(win, kind, pos):
+    """Send absolute coordinates even when the duck moves during the gesture."""
+    button = Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton
+    buttons = Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton
+    event = QMouseEvent(
+        kind, QPointF(win.mapFromGlobal(pos)), QPointF(pos), button, buttons, Qt.NoModifier
+    )
+    QApplication.sendEvent(win, event)
 
 
 class _MockAIServer:
@@ -287,7 +299,7 @@ class DuckUITests(unittest.TestCase):
         finally:
             win.close()
 
-    def test_context_menu_simplified_and_left_click_feedback_menu(self):
+    def test_context_menu_simplified_and_double_click_feedback_menu(self):
         win = duck_main.DuckWindow(settings_path=self._settings_path)
         try:
             menu = win.build_context_menu()
@@ -296,99 +308,106 @@ class DuckUITests(unittest.TestCase):
 
             self.assertNotIn("外观风格", submenu_titles)
             self.assertNotIn("切换装扮", submenu_titles)
+            self.assertNotIn("左键点击反馈", submenu_titles)
             self.assertIn("自由换装衣橱…", action_titles)
             self.assertIn("AI 对话设置…", action_titles)
 
-            click_menu = next(
-                (a.menu() for a in menu.actions() if a.menu() and a.text() == "左键点击反馈"),
-                None,
-            )
-            self.assertIsNotNone(click_menu, "右键菜单缺少「左键点击反馈」子菜单")
-            click_actions = {a.text(): a for a in click_menu.actions()}
-            self.assertIn("摸头（冒爱心）", click_actions)
-            self.assertIn("叫一声（噶）", click_actions)
-            self.assertTrue(click_actions["摸头（冒爱心）"].isChecked())
-            self.assertFalse(click_actions["叫一声（噶）"].isChecked())
-
-            click_actions["叫一声（噶）"].trigger()
-            self.assertEqual(win.left_click_action, "quack")
-            self.assertEqual(load_settings(self._settings_path)["left_click_action"], "quack")
-        finally:
-            win.close()
-
-    def test_left_click_quack_mode_keeps_all_outfits_and_plays_quack_sfx(self):
-        win = duck_main.DuckWindow(settings_path=self._settings_path)
-        try:
-            custom = WardrobeState(
-                coat="black",
-                headwear="beanie",
-                facewear="sunglasses",
-                neckwear="scarf",
-            )
-            win.set_wardrobe(custom)
-            win.set_left_click_action("quack")
-
-            expected_quack_png = duck_main.compose_layers(
-                [
-                    win.wardrobe_renderer.png_layers["coat_black_quack"],
-                    win.wardrobe_renderer.png_layers["neck_scarf"],
-                    win.wardrobe_renderer.png_layers["face_sunglasses"],
-                    win.wardrobe_renderer.png_layers["head_beanie"],
-                ],
-                size=duck_main.DUCK_SIZE,
-            )
-
-            with mock.patch.object(duck_main, "play_chime") as mock_play:
-                win.trigger_left_click()
-                mock_play.assert_called_once_with("quack.wav")
-
-            self.assertEqual(win.expression, "quack")
-            self.assertFalse(win.is_happy)
-            self.assertTrue(win.quack_timer.isActive())
-            self.assertEqual(_image_bytes(win.label.pixmap()), _image_bytes(expected_quack_png))
-            self.assertNotEqual(
-                _image_bytes(win.label.pixmap()),
-                _image_bytes(win.active_png_normal),
-            )
-
-            # GIF mode uses coat_black_quack + all current accessories too
-            win.set_appearance_mode("gif")
-            expected_quack_gif0 = duck_main.compose_layers(
-                [
-                    win.wardrobe_renderer.gif_layers["coat_black_quack"][0],
-                    win.wardrobe_renderer.gif_layers["neck_scarf"][0],
-                    win.wardrobe_renderer.gif_layers["face_sunglasses"][0],
-                    win.wardrobe_renderer.gif_layers["head_beanie"][0],
-                ],
-                size=duck_main.DUCK_SIZE,
-            )
-            self.assertEqual(_image_bytes(win.active_gif_quack[0]), _image_bytes(expected_quack_gif0))
-
-            win._end_quack()
-            self.assertEqual(win.expression, "normal")
+            double_menu = next(a.menu() for a in menu.actions() if a.text() == "左键双击反馈")
+            double_actions = {a.text(): a for a in double_menu.actions()}
             self.assertEqual(
-                win.label.pixmap().cacheKey(),
-                win.active_gif_normal[win.gif_frame_idx].cacheKey(),
+                set(double_actions.keys()),
+                {"打开聊天窗口", "跟随单击（连点不聊天）", "摸头一次"},
             )
-
-            # Sound muted -> still opens mouth, but silent
-            win.set_sound_enabled(False)
-            with mock.patch.object(duck_main, "play_chime") as mock_play:
-                win.trigger_left_click()
-                mock_play.assert_not_called()
-            self.assertEqual(win.expression, "quack")
-
-            # Switching back to pet mode triggers happy and stops quack timer
-            win.set_left_click_action("pet")
-            win.set_sound_enabled(True)
-            with mock.patch.object(duck_main, "play_chime") as mock_play:
-                win.trigger_left_click()
-                mock_play.assert_not_called()
-            self.assertTrue(win.is_happy)
-            self.assertEqual(win.expression, "happy")
-            self.assertFalse(win.quack_timer.isActive())
+            self.assertTrue(double_actions["打开聊天窗口"].isChecked())
+            double_actions["跟随单击（连点不聊天）"].trigger()
+            self.assertFalse(double_actions["打开聊天窗口"].isChecked())
+            self.assertEqual(win.double_click_action, "repeat")
+            self.assertEqual(load_settings(self._settings_path)["double_click_action"], "repeat")
         finally:
             win.close()
+
+    def test_native_double_click_fires_only_the_selected_action(self):
+        win = duck_main.DuckWindow()
+        self.addCleanup(win.close)
+        win.show()
+        self.app.processEvents()
+        for mode in ("chat", "pet"):
+            with self.subTest(mode=mode), mock.patch.object(win, "_trigger_action") as trigger:
+                win.set_double_click_action(mode)
+                # QWindow delivers the full press, release, double-click, release sequence.
+                QTest.mouseDClick(win.windowHandle(), Qt.LeftButton)
+                trigger.assert_called_once_with(mode)
+                self.assertFalse(win.single_click_timer.isActive())
+                self.assertIsNone(win.press_pos)
+
+    def test_repeat_mode_responds_immediately_to_every_click(self):
+        win = duck_main.DuckWindow()
+        self.addCleanup(win.close)
+        win.set_double_click_action("repeat")
+        win.show()
+        self.app.processEvents()
+        with mock.patch.object(win, "pet_duck") as pet:
+            QTest.mouseClick(win.windowHandle(), Qt.LeftButton)
+            pet.assert_called_once()
+            QTest.mouseDClick(win.windowHandle(), Qt.LeftButton)
+            self.assertEqual(pet.call_count, 3)
+            self.assertIsNone(win.chat_win)
+            self.assertFalse(win.single_click_timer.isActive())
+
+    def test_small_diagonal_jitter_is_one_click_and_orphan_release_is_ignored(self):
+        win = duck_main.DuckWindow()
+        self.addCleanup(win.close)
+        origin = win.pos()
+        start = origin + QPoint(70, 70)
+        jitter = QApplication.startDragDistance() // 2
+        end = start + QPoint(jitter, jitter)
+        with mock.patch.object(win, "pet_duck") as pet:
+            _send_left_mouse(win, QEvent.MouseButtonRelease, start)
+            self.assertFalse(win.single_click_timer.isActive())
+            _send_left_mouse(win, QEvent.MouseButtonPress, start)
+            _send_left_mouse(win, QEvent.MouseMove, end)
+            _send_left_mouse(win, QEvent.MouseButtonRelease, end)
+            self.assertEqual(win.pos(), origin)
+            self.assertTrue(win.single_click_timer.isActive())
+            pet.assert_not_called()
+            self.assertTrue(_wait_until(lambda: pet.called))
+            pet.assert_called_once()
+
+    def test_drag_tracks_release_even_when_moves_are_coalesced_or_reversed(self):
+        win = duck_main.DuckWindow()
+        self.addCleanup(win.close)
+        win.set_double_click_action("repeat")
+        origin = win.pos()
+        start = origin + QPoint(60, 80)
+        delta = QPoint(QApplication.startDragDistance() + 10, -25)
+        with mock.patch.object(win, "_trigger_action") as trigger:
+            _send_left_mouse(win, QEvent.MouseButtonPress, start)
+            _send_left_mouse(win, QEvent.MouseMove, start + delta)
+            self.assertEqual(win.pos(), origin + delta)
+            _send_left_mouse(win, QEvent.MouseButtonRelease, start)
+            self.assertEqual(win.pos(), origin)
+            _send_left_mouse(win, QEvent.MouseButtonPress, start)
+            _send_left_mouse(win, QEvent.MouseButtonRelease, start + delta)
+            self.assertEqual(win.pos(), origin + delta)
+            self.assertIsNone(win.press_pos)
+            self.assertFalse(win.dragging)
+            trigger.assert_not_called()
+
+    def test_drag_on_second_press_cancels_both_click_actions(self):
+        win = duck_main.DuckWindow()
+        self.addCleanup(win.close)
+        origin = win.pos()
+        start = origin + QPoint(75, 75)
+        delta = QPoint(-50, -45)
+        with mock.patch.object(win, "_trigger_action") as trigger:
+            _send_left_mouse(win, QEvent.MouseButtonPress, start)
+            _send_left_mouse(win, QEvent.MouseButtonRelease, start)
+            _send_left_mouse(win, QEvent.MouseButtonDblClick, start)
+            trigger.assert_not_called()
+            _send_left_mouse(win, QEvent.MouseButtonRelease, start + delta)
+            self.assertEqual(win.pos(), origin + delta)
+            self.assertFalse(win.single_click_timer.isActive())
+            trigger.assert_not_called()
 
     def test_pomodoro_start_and_done_sfx_and_mute_respect(self):
         win = duck_main.DuckWindow(settings_path=self._settings_path)
@@ -629,7 +648,7 @@ class DuckUITests(unittest.TestCase):
             win1.set_interval(900)
             win1.set_dnd(True)
             win1.set_sound_enabled(False)
-            win1.set_left_click_action("quack")
+            win1.set_double_click_action("repeat")
         finally:
             win1.close()
 
@@ -639,7 +658,7 @@ class DuckUITests(unittest.TestCase):
         self.assertEqual(saved_raw["interval"], 900)
         self.assertTrue(saved_raw["dnd"])
         self.assertFalse(saved_raw["sound_enabled"])
-        self.assertEqual(saved_raw["left_click_action"], "quack")
+        self.assertEqual(saved_raw["double_click_action"], "repeat")
         self.assertEqual(saved_raw["ai"], seeded["ai"])
 
         win2 = duck_main.DuckWindow(settings_path=self._settings_path)
@@ -651,7 +670,7 @@ class DuckUITests(unittest.TestCase):
             self.assertEqual(win2.interval, 900)
             self.assertTrue(win2.dnd)
             self.assertFalse(win2.sound_enabled)
-            self.assertEqual(win2.left_click_action, "quack")
+            self.assertEqual(win2.double_click_action, "repeat")
             self.assertEqual(win2.ai_config.to_dict(), seeded["ai"])
             self.assertEqual(
                 win2.label.pixmap().cacheKey(),
