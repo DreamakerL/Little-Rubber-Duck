@@ -1,6 +1,7 @@
 """多协议 AI 客户端：仅使用 Python 标准库，支持 4 种协议并默认安全回退。"""
 
 from dataclasses import dataclass
+import http.client
 import json
 import math
 import socket
@@ -204,8 +205,12 @@ class AIConfig:
 def _validate_endpoint_config(cfg: AIConfig) -> None:
     if cfg.protocol not in PROTOCOLS:
         raise AIError("config", f"不支持的协议类型：{cfg.protocol}")
-    if not cfg.base_url.strip():
+    base_url = cfg.base_url.strip()
+    if not base_url:
         raise AIError("config", "请先填写接口地址（Base URL）。")
+    parsed = urllib.parse.urlparse(base_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise AIError("config", "接口地址（Base URL）必须是有效的 http:// 或 https:// 地址。")
     if not cfg.model.strip():
         raise AIError("config", "请先填写模型名称（Model）。")
     if cfg.provider_preset != "ollama" and not cfg.api_key.strip():
@@ -416,9 +421,9 @@ def _map_http_error(code: int) -> AIError:
 def _execute_chat(cfg: AIConfig, history: list[dict], user_text: str, mode: str = "chat") -> str:
     url, headers, body = build_request(cfg, history, user_text, mode=mode)
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
 
     try:
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=cfg.timeout_sec) as resp:
             raw_bytes = resp.read()
     except urllib.error.HTTPError as exc:
@@ -431,6 +436,10 @@ def _execute_chat(cfg: AIConfig, history: list[dict], user_text: str, mode: str 
         if isinstance(exc.reason, (socket.timeout, TimeoutError)):
             raise AIError("timeout", f"请求超时（超过 {cfg.timeout_sec} 秒），请检查网络或调大超时时间。") from exc
         raise AIError("network", "网络连接失败，请检查 Base URL、网络环境或代理设置。") from exc
+    except (ValueError, http.client.InvalidURL) as exc:
+        raise AIError("config", "接口地址或请求头格式无效，请检查 Base URL 与 API Key。") from exc
+    except (http.client.HTTPException, OSError) as exc:
+        raise AIError("network", "网络连接中断或响应不完整，请稍后重试。") from exc
 
     try:
         payload = json.loads(raw_bytes.decode("utf-8"))

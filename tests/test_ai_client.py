@@ -1,8 +1,10 @@
 """Unit and local HTTP integration tests for wardrobe, settings_store, and ai_client."""
+import http.client
 import http.server
 import json
 import os
 import random
+import socket
 import sys
 import tempfile
 import threading
@@ -580,6 +582,19 @@ class AIClientConfigAndRequestTests(unittest.TestCase):
             ai_client.build_request(ai_client.AIConfig(provider_preset="deepseek", api_key=""), [], "hi")
         self.assertEqual(ctx.exception.kind, "config")
 
+    def test_build_request_rejects_invalid_url_scheme_or_host(self):
+        for bad_url in (
+            "file:///etc/passwd",
+            "ftp://example.com/v1",
+            "api.deepseek.com/v1",
+            "https://",
+            "http:///v1",
+        ):
+            cfg = ai_client.AIConfig(enabled=True, base_url=bad_url, api_key="sk-1", model="deepseek-chat")
+            with self.assertRaises(ai_client.AIError, msg=f"Should reject {bad_url!r}") as ctx:
+                ai_client.build_request(cfg, [], "hi")
+            self.assertEqual(ctx.exception.kind, "config")
+
 
 class AIClientParseTests(unittest.TestCase):
     def test_parse_response_openai_chat_string_and_parts(self):
@@ -787,6 +802,85 @@ class AIClientHttpIntegrationTests(unittest.TestCase):
         with self.assertRaises(ai_client.AIError) as ctx:
             ai_client.send_chat(cfg, [], "hi")
         self.assertEqual(ctx.exception.kind, "network")
+
+    def test_send_chat_rejects_malformed_header_or_url_as_config_error(self):
+        crlf_cfg = ai_client.AIConfig(
+            enabled=True,
+            base_url="http://127.0.0.1:9/v1",
+            api_key="sk-bad\r\nX-Injected: 1",
+            model="deepseek-chat",
+            timeout_sec=2,
+        )
+        with self.assertRaises(ai_client.AIError) as ctx:
+            ai_client.send_chat(crlf_cfg, [], "hi")
+        self.assertEqual(ctx.exception.kind, "config")
+
+        bad_port_cfg = ai_client.AIConfig(
+            enabled=True,
+            base_url="http://127.0.0.1:notaport/v1",
+            api_key="sk-1",
+            model="deepseek-chat",
+            timeout_sec=2,
+        )
+        with self.assertRaises(ai_client.AIError) as ctx:
+            ai_client.send_chat(bad_port_cfg, [], "hi")
+        self.assertEqual(ctx.exception.kind, "config")
+
+    def test_send_chat_mid_response_http_exception_and_reset_map_to_network(self):
+        def serve_once(raw_response: bytes):
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+
+            def worker():
+                try:
+                    conn, _ = listener.accept()
+                    with conn:
+                        conn.recv(4096)
+                        conn.sendall(raw_response)
+                finally:
+                    listener.close()
+
+            thread = threading.Thread(target=worker, daemon=True)
+            thread.start()
+            return f"http://127.0.0.1:{port}", thread
+
+        # Truncated HTTP body triggers http.client.IncompleteRead; invalid status triggers BadStatusLine.
+        for raw_payload in (
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"partial\":",
+            b"NOT_AN_HTTP_RESPONSE\r\n\r\n",
+        ):
+            base_url, thread = serve_once(raw_payload)
+            try:
+                cfg = ai_client.AIConfig(
+                    enabled=True,
+                    base_url=base_url,
+                    api_key="sk-1",
+                    model="deepseek-chat",
+                    timeout_sec=5,
+                )
+                with self.assertRaises(ai_client.AIError) as ctx:
+                    ai_client.send_chat(cfg, [], "hi")
+                self.assertEqual(ctx.exception.kind, "network")
+            finally:
+                thread.join(timeout=2)
+
+        # Also cover ConnectionResetError raised mid-read from resp.read().
+        fake_resp = mock.MagicMock()
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.read.side_effect = ConnectionResetError("connection dropped")
+        cfg = ai_client.AIConfig(
+            enabled=True,
+            base_url="http://127.0.0.1:1/v1",
+            api_key="sk-1",
+            model="deepseek-chat",
+            timeout_sec=5,
+        )
+        with mock.patch("urllib.request.urlopen", return_value=fake_resp):
+            with self.assertRaises(ai_client.AIError) as ctx:
+                ai_client.send_chat(cfg, [], "hi")
+            self.assertEqual(ctx.exception.kind, "network")
 
 
 if __name__ == "__main__":
