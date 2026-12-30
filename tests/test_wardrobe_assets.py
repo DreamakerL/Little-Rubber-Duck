@@ -9,6 +9,7 @@ from PIL import Image, ImageSequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CODE_DIR = REPO_ROOT / "code"
+CODE_ASSETS_DIR = CODE_DIR / "assets"
 if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
@@ -85,6 +86,75 @@ class WardrobeAssetTests(unittest.TestCase):
                         15000,
                         f"Accessory PNG layer too large (background leak?): {name} ({opaque_count})",
                     )
+
+    def test_accessory_pngs_have_canvas_margins_no_clipping(self):
+        for name in ACCESSORY_LAYERS:
+            with Image.open(PNG_DIR / f"{name}.png") as img:
+                alpha = np.array(img)[:, :, 3] > 20
+                ys, xs = np.where(alpha)
+                self.assertGreaterEqual(int(ys.min()), 4, f"Accessory PNG {name} clips/crowds top edge: y_min={int(ys.min())}")
+                self.assertLessEqual(int(ys.max()), 251, f"Accessory PNG {name} clips/crowds bottom edge: y_max={int(ys.max())}")
+                self.assertGreaterEqual(int(xs.min()), 4, f"Accessory PNG {name} clips/crowds left edge: x_min={int(xs.min())}")
+                self.assertLessEqual(int(xs.max()), 251, f"Accessory PNG {name} clips/crowds right edge: x_max={int(xs.max())}")
+
+    def test_coat_black_happy_beak_border_stays_dark(self):
+        arr = np.array(Image.open(PNG_DIR / "coat_black_happy.png").convert("RGBA"))
+        happy_src = np.array(Image.open(CODE_ASSETS_DIR / "duck_happy.png").convert("RGBA"))
+        # Upper beak border in duck_happy.png is solid dark outline at y=88..93, x=50..84
+        src_border = (
+            (happy_src[88:94, 50:85, 0] < 50)
+            & (happy_src[88:94, 50:85, 1] < 50)
+            & (happy_src[88:94, 50:85, 2] < 50)
+        )
+        out_sub = arr[88:94, 50:85, :3].astype(np.float32)
+        out_lum = 0.299 * out_sub[:, :, 0] + 0.587 * out_sub[:, :, 1] + 0.114 * out_sub[:, :, 2]
+        leaked = int((src_border & (out_lum > 100)).sum())
+        self.assertEqual(leaked, 0, f"coat_black_happy.png overwrote upper beak outline with {leaked} bright pixels")
+
+        # Both happy ^ ^ eye arcs must still be bright warm cream on black coat
+        left_eye = arr[75:86, 55:78, :3]
+        right_eye = arr[81:93, 98:124, :3]
+        self.assertGreater(int(((left_eye[:, :, 0] > 220) & (left_eye[:, :, 1] > 210)).sum()), 40)
+        self.assertGreater(int(((right_eye[:, :, 0] > 220) & (right_eye[:, :, 1] > 210)).sum()), 40)
+
+    def test_happy_coat_cheek_blush_preserved(self):
+        white_arr = np.array(Image.open(PNG_DIR / "coat_white_happy.png").convert("RGBA"))
+        black_arr = np.array(Image.open(PNG_DIR / "coat_black_happy.png").convert("RGBA"))
+
+        # Cheek oval interior on duck_happy.png is at x=119..134, y=109..116
+        w_cheek = white_arr[109:116, 119:134, :3]
+        b_cheek = black_arr[109:116, 119:134, :3]
+        # Distinct from beak orange/gold (beak has B ~ 24..62)
+        self.assertGreater(float(w_cheek[:, :, 2].mean()), 95.0, "coat_white_happy.png cheek recolored to beak orange")
+        self.assertLess(float(w_cheek[:, :, 1].mean()), 175.0, "coat_white_happy.png cheek washed out")
+        self.assertGreater(float(b_cheek[:, :, 2].mean()), 130.0, "coat_black_happy.png cheek recolored to beak gold")
+        self.assertGreater(
+            float(b_cheek[:, :, 2].mean()),
+            float(b_cheek[:, :, 1].mean()),
+            "coat_black_happy.png cheek should stay rosy pink (B > G)",
+        )
+
+    def test_sunglasses_shine_clipped_inside_lens(self):
+        arr = np.array(Image.open(PNG_DIR / "face_sunglasses.png").convert("RGBA"))
+        opaque = arr[:, :, 3] > 200
+        # Shine stripes (bright bluish-silver) must stay well inside the dark frame, >= 4px from outer lens edge
+        shine = opaque & (arr[:, :, 0] > 180) & (arr[:, :, 1] > 190) & (arr[:, :, 2] > 200)
+        # Exclude the two small corner rivet dots near the top bar (y < 76)
+        shine[:76, :] = False
+        ys, xs = np.where(shine)
+        self.assertGreater(len(ys), 50, "Expected diagonal shine stripes inside sunglasses lenses")
+        # Check every shine pixel has at least 4 opaque dark-frame pixels or lens pixels within radius below/left
+        padded_alpha = np.pad(arr[:, :, 3] > 120, 4, mode="constant", constant_values=False)
+        for y, x in zip(ys, xs):
+            # Must stay inside thick lens frame (bottom-left 4px away must still be opaque frame)
+            self.assertTrue(
+                bool(padded_alpha[y + 4 + 4, x + 4]),
+                f"Sunglasses shine overflows bottom frame at ({x},{y})",
+            )
+            self.assertTrue(
+                bool(padded_alpha[y + 4, x - 4 + 4]),
+                f"Sunglasses shine overflows left frame at ({x},{y})",
+            )
 
     def test_png_coat_palettes_and_yellow_identity(self):
         classic_arr = np.array(Image.open(CODE_DIR / "assets" / "duck_classic.png").convert("RGBA"))
@@ -212,15 +282,28 @@ class WardrobeAssetTests(unittest.TestCase):
                         f"White halo pixels found on GIF {name} frame {i}: {int(white_halo.sum())}",
                     )
 
-        # Also check sprite sheets have no high-brightness low-alpha halo contamination
-        for name in ("coat_yellow", "coat_black", "head_crown", "face_sunglasses", "neck_scarf"):
-            arr = np.array(Image.open(MOBILE_SHEET_DIR / f"{name}_sheet.png").convert("RGBA"))
-            semi = (arr[:, :, 3] > 0) & (arr[:, :, 3] < 180)
-            white_semi = semi & (arr[:, :, 0] > 240) & (arr[:, :, 1] > 240) & (arr[:, :, 2] > 240)
+        # Check ALL 18 sprite sheets (excluding intentional bright white/cream layers coat_white*, head_halo)
+        # and ALL matching static PNG layers have zero semi-transparent white halo contamination
+        light_layers = {"coat_white", "coat_white_happy", "head_halo"}
+        for name in ALL_LAYERS:
+            if name in light_layers:
+                continue
+            sheet_arr = np.array(Image.open(MOBILE_SHEET_DIR / f"{name}_sheet.png").convert("RGBA"))
+            semi = (sheet_arr[:, :, 3] > 0) & (sheet_arr[:, :, 3] < 180)
+            white_semi = semi & (sheet_arr[:, :, 0] > 240) & (sheet_arr[:, :, 1] > 240) & (sheet_arr[:, :, 2] > 240)
             self.assertEqual(
                 int(white_semi.sum()),
                 0,
                 f"Semi-transparent white halo found on sheet {name}: {int(white_semi.sum())}",
+            )
+
+            png_arr = np.array(Image.open(PNG_DIR / f"{name}.png").convert("RGBA"))
+            p_semi = (png_arr[:, :, 3] > 0) & (png_arr[:, :, 3] < 180)
+            p_white_semi = p_semi & (png_arr[:, :, 0] > 240) & (png_arr[:, :, 1] > 240) & (png_arr[:, :, 2] > 240)
+            self.assertEqual(
+                int(p_white_semi.sum()),
+                0,
+                f"Semi-transparent white halo found on PNG {name}: {int(p_white_semi.sum())}",
             )
 
     def test_gif_coat_palettes_distinct_and_accurate(self):

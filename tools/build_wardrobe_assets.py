@@ -266,37 +266,37 @@ def render_crown(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow):
 
 def render_beanie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, pom_bob=0.0):
     """Cozy coral-red knit beanie with sky-teal folded cuff and cream pom-pom."""
-    # 1. Pom-pom sitting on top of dome
-    p_x, p_y = rot_pts([(cx, cy - 60 * S + pom_bob * S)], cx, cy, deg)[0]
-    pr = 16.5 * S
+    # 1. Pom-pom tucked snugly on top of dome
+    p_x, p_y = rot_pts([(cx, cy - 47 * S + pom_bob * S)], cx, cy, deg)[0]
+    pr = 12.5 * S
     d.ellipse([p_x - pr, p_y - pr, p_x + pr, p_y + pr], fill=(248, 232, 200, 255))
     # Subtle warm shade crescent on lower right of pom-pom
-    sh_x, sh_y = rot_pts([(cx + 3 * S, cy - 57 * S + pom_bob * S)], cx, cy, deg)[0]
+    sh_x, sh_y = rot_pts([(cx + 2.4 * S, cy - 44.6 * S + pom_bob * S)], cx, cy, deg)[0]
     d.ellipse([sh_x - pr * 0.72, sh_y - pr * 0.72, sh_x + pr * 0.72, sh_y + pr * 0.72],
               fill=(232, 210, 172, 255))
     pom_ring = [
         (p_x + pr * math.cos(a), p_y + pr * math.sin(a))
         for a in np.linspace(0, math.tau, 28, endpoint=False)
     ]
-    stroke_closed_poly(d, pom_ring, ow * 0.92)
+    stroke_closed_poly(d, pom_ring, ow * 0.90)
 
-    # 2. Dome (soft half-oval hugging head curve)
+    # 2. Dome (cozy fitted half-oval hugging head curve)
     dome_local = []
     for k in range(25):
-        a = math.pi + math.pi * (k / 24.0)  # left (-56) over top (-50) to right (+56)
-        rx, ry = 56 * S, 48 * S
+        a = math.pi + math.pi * (k / 24.0)  # left (-56) over top (-42) to right (+56)
+        rx, ry = 56 * S, 38 * S
         dome_local.append((cx + rx * math.cos(a), cy - 4 * S + ry * math.sin(a)))
     dome_pts = rot_pts(dome_local, cx, cy, deg)
     d.polygon(dome_pts, fill=(235, 92, 84, 255))
 
     # Darker knit right-side shadow band
     shade_local = [
-        (cx + 16 * S, cy - 49 * S),
-        (cx + 32 * S, cy - 40 * S),
-        (cx + 46 * S, cy - 26 * S),
+        (cx + 16 * S, cy - 40 * S),
+        (cx + 32 * S, cy - 33 * S),
+        (cx + 46 * S, cy - 22 * S),
         (cx + 55 * S, cy - 4 * S),
         (cx + 30 * S, cy - 4 * S),
-        (cx + 26 * S, cy - 26 * S),
+        (cx + 26 * S, cy - 22 * S),
     ]
     d.polygon(rot_pts(shade_local, cx, cy, deg), fill=(204, 66, 60, 255))
 
@@ -304,8 +304,8 @@ def render_beanie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, pom_bob=0.0):
     for rx_off in (-30, -10, 10, 30):
         rib = rot_pts([
             (cx + rx_off * S, cy - 4 * S),
-            (cx + rx_off * 0.78 * S, cy - 34 * S),
-            (cx + rx_off * 0.45 * S, cy - 47 * S),
+            (cx + rx_off * 0.78 * S, cy - 28 * S),
+            (cx + rx_off * 0.45 * S, cy - 38 * S),
         ], cx, cy, deg)
         d.line(rib, fill=(182, 52, 48, 255), width=max(1, int(round(3.8 * S))), joint="curve")
 
@@ -406,7 +406,7 @@ def render_halo(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, bob=0.0):
         draw_star(d, sx, sy, sr, sr * 0.32, (255, 232, 108, 255), (18, 18, 18, 255), ow * 0.55)
 
 
-def render_sunglasses(d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw, sc):
+def render_sunglasses(canvas: Image.Image, d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw, sc):
     """Chunky cartoon black wayfarer sunglasses matching duck_sunglasses.png."""
     W = total_w * sc
     H = lens_h * sc
@@ -466,21 +466,38 @@ def render_sunglasses(d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw,
     d.polygon(bar, fill=(16, 18, 24, 255))
 
     pad = 5.5 * sc
+    cw, ch = canvas.size
     for x0, x1 in ((lx0, lx1), (rx0, rx1)):
         d.polygon(lens_poly(x0 - pad, x1 + pad, H * 0.54 + pad * 0.6, H * 0.52 + pad, 0.16),
                   fill=(16, 18, 24, 255))
-        d.polygon(lens_poly(x0, x1, H * 0.44, H * 0.44, 0.15), fill=(32, 37, 46, 255))
+        inner = lens_poly(x0, x1, H * 0.44, H * 0.44, 0.15)
+        d.polygon(inner, fill=(32, 37, 46, 255))
 
+        # Clip diagonal shine stripes strictly inside the inner lens trapezoid mask
+        ix0 = max(0, int(math.floor(min(p[0] for p in inner))) - 2)
+        iy0 = max(0, int(math.floor(min(p[1] for p in inner))) - 2)
+        ix1 = min(cw, int(math.ceil(max(p[0] for p in inner))) + 2)
+        iy1 = min(ch, int(math.ceil(max(p[1] for p in inner))) + 2)
+        bw, bh = max(1, ix1 - ix0), max(1, iy1 - iy0)
+
+        lens_mask = Image.new("L", (bw, bh), 0)
+        ImageDraw.Draw(lens_mask).polygon([(p[0] - ix0, p[1] - iy0) for p in inner], fill=255)
+        shine_crop = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shine_crop)
         w_l = x1 - x0
         for off, sw in ((0.26, 0.15), (0.52, 0.08)):
             sx = x0 + w_l * off
             stripe = rot_pts([
-                (sx + w_l * 0.10, cy - H * 0.36),
-                (sx + w_l * (0.10 + sw), cy - H * 0.36),
-                (sx - w_l * 0.08, cy + H * 0.36),
-                (sx - w_l * (0.08 + sw), cy + H * 0.36),
+                (sx + w_l * 0.10, cy - H * 0.48),
+                (sx + w_l * (0.10 + sw), cy - H * 0.48),
+                (sx - w_l * 0.08, cy + H * 0.48),
+                (sx - w_l * (0.08 + sw), cy + H * 0.48),
             ], cx, cy, deg)
-            d.polygon(stripe, fill=(215, 224, 236, 255))
+            sd.polygon([(p[0] - ix0, p[1] - iy0) for p in stripe], fill=(215, 224, 236, 255))
+
+        shine_arr = np.array(shine_crop)
+        shine_arr[:, :, 3] = np.minimum(shine_arr[:, :, 3], np.array(lens_mask))
+        canvas.alpha_composite(Image.fromarray(shine_arr, "RGBA"), (ix0, iy0))
 
         rx_dot = x0 + 2 * sc if x0 == lx0 else x1 - 2 * sc
         dx_d, dy_d = rot_pts([(rx_dot, cy - H * 0.39)], cx, cy, deg)[0]
@@ -828,8 +845,10 @@ def recolor_duck_png(src_img: Image.Image, target: str) -> Image.Image:
     )
     out_rgb = rgb * (1.0 - w_yellow[:, :, None]) + recolored_body * w_yellow[:, :, None]
 
-    # 2. Beak recolor (hue ~18..29°; keep cheek at hue ~12° untouched!)
-    w_beak = (alpha > 0).astype(np.float32)
+    # 2. Beak recolor (spatially restricted to beak region so happy cheek oval is never touched!)
+    yy, xx = np.mgrid[: arr.shape[0], : arr.shape[1]]
+    in_beak_roi = (xx <= 104) & (yy >= 88) & (yy <= 136)
+    w_beak = ((alpha > 0) & in_beak_roi).astype(np.float32)
     w_beak *= smoothstep(16.0, 20.0, hue) * (1.0 - smoothstep(28.0, 34.0, hue))
     w_beak *= smoothstep(0.50, 0.65, sat)
     # Upper beak lum ~ 163 vs lower beak lum ~ 124
@@ -850,41 +869,50 @@ def recolor_duck_png(src_img: Image.Image, target: str) -> Image.Image:
 
     # 3. Forehead glossy highlight on black coat -> cool blue-white sheen matching duck_midnight.png
     if target == "black":
-        yy, xx = np.mgrid[: arr.shape[0], : arr.shape[1]]
         in_forehead = (yy >= 44) & (yy <= 80) & (xx >= 62) & (xx <= 104)
         w_hi = (in_forehead & (alpha > 200)).astype(np.float32) * smoothstep(236.0, 250.0, lum) * (
             1.0 - smoothstep(0.10, 0.25, sat)
         )
         out_rgb = out_rgb * (1.0 - w_hi[:, :, None]) + np.array(COL_BLACK_HIGHLIGHT, dtype=np.float32) * w_hi[:, :, None]
 
-    # 4. On black happy coat, brighten the two ^ ^ happy eye arcs to warm cream matching GIF
+    # 4. On black happy coat, brighten the two ^ ^ happy eye arcs to warm cream & tint cheek rosy pink matching GIF
     if target == "black":
-        classic_ref = np.array(Image.open(CODE_ASSETS / "duck_classic.png").convert("RGBA"), dtype=np.float32)
-        src_alpha = alpha > 200
-        eroded = cv2.erode(src_alpha.astype(np.uint8), np.ones((15, 15), np.uint8), iterations=1).astype(bool)
-        yy, xx = np.mgrid[: arr.shape[0], : arr.shape[1]]
-        in_eye_zones = (
-            ((xx >= 53) & (xx <= 82) & (yy >= 75) & (yy <= 94))
-            | ((xx >= 96) & (xx <= 126) & (yy >= 79) & (yy <= 95))
-        )
-        # Identify happy eye arc pixels strictly inside face (exclude beak/outer head outline)
-        is_dark_src = (lum < 65.0) & src_alpha & in_eye_zones & eroded
-        # Verify classic image is happy-compatible (yellow or old dot-eye inside head, not head outline)
-        classic_lum = 0.299 * classic_ref[:, :, 0] + 0.587 * classic_ref[:, :, 1] + 0.114 * classic_ref[:, :, 2]
-        # Classic left outline x=50..55 is dark too, while ^ ^ arc differs from classic or sits strictly at x>=54 inside head
-        is_happy_only = (np.abs(rgb - classic_ref[:, :, :3]).max(axis=2) > 40) | (classic_lum > 150)
-        # Check if this image is actually duck_happy (has pink heart pixels above head)
         has_hearts = int(((r > 235) & (g > 70) & (g < 120) & (b > 110) & (yy < 65)).sum()) > 100
         if has_hearts:
+            # Tint happy cheek oval (x=112..142, y=103..122) to rosy pink (255, 130, 150) matching coat_black_happy.gif
+            in_cheek_roi = (xx >= 112) & (xx <= 142) & (yy >= 103) & (yy <= 122)
+            w_cheek = (in_cheek_roi & (alpha > 180)).astype(np.float32)
+            w_cheek *= smoothstep(14.0, 20.0, hue) * (1.0 - smoothstep(31.0, 38.0, hue))
+            w_cheek *= smoothstep(0.42, 0.55, sat)
+            out_rgb = out_rgb * (1.0 - w_cheek[:, :, None]) + np.array((255, 130, 150), dtype=np.float32) * w_cheek[:, :, None]
+
+            classic_ref = np.array(Image.open(CODE_ASSETS / "duck_classic.png").convert("RGBA"), dtype=np.float32)
+            src_alpha = alpha > 200
+            eroded = cv2.erode(src_alpha.astype(np.uint8), np.ones((15, 15), np.uint8), iterations=1).astype(bool)
+            # Exclude dilated beak interior & upper beak border strictly
+            beak_src = (
+                src_alpha
+                & in_beak_roi
+                & (r > 180)
+                & (g < 165)
+                & (b < 90)
+            )
+            near_beak = cv2.dilate(beak_src.astype(np.uint8), np.ones((15, 15), np.uint8), iterations=1).astype(bool)
+            # Strictly constrain to the two curved ^ ^ eye arcs above the beak border
+            in_eye_zones = (
+                ((xx >= 55) & (xx <= 79) & (yy >= 74) & (yy <= 86))
+                | ((xx >= 97) & (xx <= 125) & (yy >= 80) & (yy <= 93))
+            )
+            is_dark_src = (lum < 65.0) & src_alpha & in_eye_zones & eroded & (~near_beak)
+            classic_lum = 0.299 * classic_ref[:, :, 0] + 0.587 * classic_ref[:, :, 1] + 0.114 * classic_ref[:, :, 2]
+            is_happy_only = (np.abs(rgb - classic_ref[:, :, :3]).max(axis=2) > 40) | (classic_lum > 150)
             eye_mask = is_dark_src & is_happy_only
             if eye_mask.any():
-                # Smooth edge blending from #434E63 into warm cream (255, 245, 224)
                 w_eye = np.clip((65.0 - lum) / 45.0, 0.0, 1.0) * eye_mask.astype(np.float32)
                 out_rgb = out_rgb * (1.0 - w_eye[:, :, None]) + np.array((255, 245, 224), dtype=np.float32) * w_eye[:, :, None]
 
     # 5. On white coat, add faint cool-grey inner forehead highlight contrast so it stays crisp
     if target == "white":
-        yy, xx = np.mgrid[: arr.shape[0], : arr.shape[1]]
         in_forehead = (yy >= 44) & (yy <= 80) & (xx >= 62) & (xx <= 104)
         w_hi = (in_forehead & (alpha > 200)).astype(np.float32) * smoothstep(236.0, 250.0, lum) * (
             1.0 - smoothstep(0.10, 0.25, sat)
@@ -931,22 +959,22 @@ def build_static_png_layers():
 
     # head_crown
     img, d = make_png_canvas()
-    render_crown(d, 117 * S, 41 * S, 7.0, 0.78 * S, ow)
+    render_crown(d, 116 * S, 44 * S, 7.0, 0.72 * S, ow)
     finish_png_layer(img).save(OUT_PNG_DIR / "head_crown.png", "PNG")
 
     # head_beanie
     img, d = make_png_canvas()
-    render_beanie(d, hx, 46 * S, hdeg, 0.70 * S, ow * 0.92)
+    render_beanie(d, hx, 49 * S, hdeg, 0.66 * S, ow * 0.90)
     finish_png_layer(img).save(OUT_PNG_DIR / "head_beanie.png", "PNG")
 
     # head_sprout
     img, d = make_png_canvas()
-    render_sprout(d, hx - 1 * S, 36 * S, 4.0, 0.73 * S, ow * 0.82)
+    render_sprout(d, hx - 1 * S, 39 * S, 4.0, 0.64 * S, ow * 0.80)
     finish_png_layer(img).save(OUT_PNG_DIR / "head_sprout.png", "PNG")
 
     # head_halo
     img, d = make_png_canvas()
-    render_halo(d, hx + 1 * S, 44 * S, 3.0, 0.80 * S, ow * 0.72)
+    render_halo(d, hx + 1 * S, 45 * S, 3.0, 0.72 * S, ow * 0.70)
     finish_png_layer(img).save(OUT_PNG_DIR / "head_halo.png", "PNG")
 
     # Eye anchor on 256x256 duck_classic.png: left eye ~(66, 90), right eye ~(108, 97)
@@ -954,7 +982,7 @@ def build_static_png_layers():
 
     # face_sunglasses
     img, d = make_png_canvas()
-    render_sunglasses(d, 87 * S, 86 * S, 5.0, 96, 30, -0.38, 1.03 * S)
+    render_sunglasses(img, d, 87 * S, 86 * S, 5.0, 96, 30, -0.38, 1.03 * S)
     finish_png_layer(img).save(OUT_PNG_DIR / "face_sunglasses.png", "PNG")
 
     # face_glasses
@@ -1231,7 +1259,7 @@ def build_animated_layers():
             cx_s = (scx + SHIFT_X) * S
             cy_s = (scy + SHIFT_Y) * S
             if key == "face_sunglasses":
-                render_sunglasses(d, cx_s, cy_s, deg, total_w, lens_h, yaw, S)
+                render_sunglasses(img, d, cx_s, cy_s, deg, total_w, lens_h, yaw, S)
             elif key == "face_glasses":
                 render_round_glasses(d, cx_s, cy_s, deg, total_w * 1.04, lens_h, yaw, S)
             elif key == "face_pixel_shades":
