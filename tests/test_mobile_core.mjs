@@ -867,3 +867,133 @@ test("sendChat triggers AbortController timeout when request exceeds timeout_sec
     (err) => err instanceof AIError && err.kind === "timeout",
   );
 });
+
+test("sendChat keeps timeout timer active while reading stalled response.text()", async () => {
+  const cfg = { ...defaultAIConfig(), enabled: true, api_key: "sk-t", timeout_sec: 0.05 };
+  await assert.rejects(
+    () =>
+      sendChat(cfg, [], "hi", "chat", async (_url, init) => ({
+        ok: true,
+        status: 200,
+        text: () =>
+          new Promise((_resolve, reject) => {
+            const onAbort = () => {
+              const err = new Error("body aborted");
+              err.name = "AbortError";
+              reject(err);
+            };
+            if (init.signal.aborted) {
+              onAbort();
+              return;
+            }
+            init.signal.addEventListener("abort", onAbort, { once: true });
+            // Safety guard so RED fails quickly instead of hanging the test runner
+            setTimeout(() => reject(new Error("timer was cleared before response.text() completed")), 180);
+          }),
+      })),
+    (err) => err instanceof AIError && err.kind === "timeout",
+  );
+});
+
+test("DuckStageRenderer.setState keeps previous layers rendered while preloading next state", async () => {
+  const prevImage = globalThis.Image;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const prevDpr = globalThis.devicePixelRatio;
+
+  const drawCalls = [];
+  const pendingLoads = new Map();
+  let gateNewLoads = false;
+  let nextRafId = 1;
+  const rafQueue = new Map();
+
+  globalThis.devicePixelRatio = 1;
+  globalThis.Image = class ControlledImage {
+    constructor() {
+      this.onload = null;
+      this.onerror = null;
+      this._src = "";
+    }
+    set src(url) {
+      this._src = url;
+      if (gateNewLoads) {
+        pendingLoads.set(url, () => this.onload?.());
+      } else {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    get src() {
+      return this._src;
+    }
+  };
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    rafQueue.delete(id);
+  };
+
+  try {
+    const ctx = {
+      clearRect() {},
+      drawImage(img) {
+        drawCalls.push(img.src);
+      },
+      setTransform() {},
+    };
+    const canvas = {
+      width: 0,
+      height: 0,
+      style: {},
+      getContext() {
+        return ctx;
+      },
+    };
+
+    const renderer = new DuckStageRenderer(canvas, "./assets/wardrobe", { size: 240, fps: 20 });
+    await renderer.setState({
+      wardrobe: { coat: "yellow", neckwear: "none", facewear: "none", headwear: "none" },
+      mode: "gif",
+      isHappy: false,
+    });
+
+    // Gate async loads for the next outfit change
+    gateNewLoads = true;
+    const transition = renderer.setState({
+      wardrobe: { coat: "black", neckwear: "scarf", facewear: "sunglasses", headwear: "crown" },
+      mode: "gif",
+      isHappy: false,
+    });
+
+    // Mid-preload rAF frame must still draw the previous cached coat_yellow layer (no blank flicker)
+    drawCalls.length = 0;
+    renderer.renderFrame(3);
+    assert.deepEqual(drawCalls, ["./assets/wardrobe/gif_sheets/coat_yellow_sheet.png"]);
+    assert.equal(renderer.wardrobe.coat, "yellow");
+
+    // Resolve all pending loads and wait for atomic commit
+    for (const resolve of pendingLoads.values()) {
+      resolve();
+    }
+    await transition;
+
+    assert.equal(renderer.wardrobe.coat, "black");
+    drawCalls.length = 0;
+    renderer.renderFrame(3);
+    assert.deepEqual(drawCalls, [
+      "./assets/wardrobe/gif_sheets/coat_black_sheet.png",
+      "./assets/wardrobe/gif_sheets/neck_scarf_sheet.png",
+      "./assets/wardrobe/gif_sheets/face_sunglasses_sheet.png",
+      "./assets/wardrobe/gif_sheets/head_crown_sheet.png",
+    ]);
+
+    renderer.destroy();
+  } finally {
+    globalThis.Image = prevImage;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+    globalThis.devicePixelRatio = prevDpr;
+  }
+});

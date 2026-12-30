@@ -237,27 +237,25 @@ export class DuckStageRenderer {
   }
 
   async setState({ wardrobe, mode, isHappy } = {}) {
-    if (wardrobe !== undefined) {
-      this.wardrobe = normalizeWardrobe(wardrobe);
-    }
-    if (mode !== undefined) {
-      this.mode = mode === "gif" ? "gif" : "png";
-    }
-    if (isHappy !== undefined) {
-      this.isHappy = Boolean(isHappy);
-    }
     if (this._destroyed) {
       return;
     }
 
+    const nextWardrobe = wardrobe !== undefined ? normalizeWardrobe(wardrobe) : this.wardrobe;
+    const nextMode = mode !== undefined ? (mode === "gif" ? "gif" : "png") : this.mode;
+    const nextHappy = isHappy !== undefined ? Boolean(isHappy) : this.isHappy;
+
     const gen = ++this._renderGen;
-    const layers = layerNamesForState(this.wardrobe, this.isHappy);
-    const urls = layers.map((name) => this._urlForLayer(name, this.mode));
+    const layers = layerNamesForState(nextWardrobe, nextHappy);
+    const urls = layers.map((name) => this._urlForLayer(name, nextMode));
     await Promise.allSettled(urls.map((url) => this._loadImage(url)));
 
     if (gen !== this._renderGen || this._destroyed) {
       return;
     }
+    this.wardrobe = nextWardrobe;
+    this.mode = nextMode;
+    this.isHappy = nextHappy;
     this.renderFrame(this.frameIdx);
     if (this.mode === "gif") {
       this.start();

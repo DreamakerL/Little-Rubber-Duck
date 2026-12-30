@@ -497,14 +497,40 @@ async function executeChat(cfg, history, userText, mode = "chat", fetchImpl = nu
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response;
     try {
-      response = await activeFetch(url, {
+      const response = await activeFetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
         signal: controller.signal,
       });
+      if (!response.ok) {
+        throw mapHttpError(response.status);
+      }
+      try {
+        if (typeof response.text === "function") {
+          const rawText = await response.text();
+          if (controller.signal.aborted) {
+            throw new AIError("timeout", `请求超时（超过 ${timeoutSec} 秒），请检查网络或调大超时时间。`);
+          }
+          payload = parseJsonString(rawText);
+        } else if (typeof response.json === "function") {
+          payload = await response.json();
+          if (controller.signal.aborted) {
+            throw new AIError("timeout", `请求超时（超过 ${timeoutSec} 秒），请检查网络或调大超时时间。`);
+          }
+        } else {
+          throw new AIError("invalid_response", "接口返回内容无法按 JSON 解析，请确认接口地址正确。");
+        }
+      } catch (bodyErr) {
+        if (bodyErr instanceof AIError) {
+          throw bodyErr;
+        }
+        if (bodyErr?.name === "AbortError" || controller.signal.aborted) {
+          throw new AIError("timeout", `请求超时（超过 ${timeoutSec} 秒），请检查网络或调大超时时间。`);
+        }
+        throw new AIError("invalid_response", "接口返回内容无法按 JSON 解析，请确认接口地址正确。");
+      }
     } catch (err) {
       if (err instanceof AIError) {
         throw err;
@@ -521,24 +547,6 @@ async function executeChat(cfg, history, userText, mode = "chat", fetchImpl = nu
       throw new AIError("network", "网络连接失败，请检查 Base URL、网络环境或代理设置。");
     } finally {
       clearTimeout(timer);
-    }
-
-    if (!response.ok) {
-      throw mapHttpError(response.status);
-    }
-    try {
-      if (typeof response.text === "function") {
-        payload = parseJsonString(await response.text());
-      } else if (typeof response.json === "function") {
-        payload = await response.json();
-      } else {
-        throw new AIError("invalid_response", "接口返回内容无法按 JSON 解析，请确认接口地址正确。");
-      }
-    } catch (err) {
-      if (err instanceof AIError) {
-        throw err;
-      }
-      throw new AIError("invalid_response", "接口返回内容无法按 JSON 解析，请确认接口地址正确。");
     }
   }
 
