@@ -181,11 +181,23 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
+      - name: Enable emulator acceleration
+        if: github.event_name == 'workflow_dispatch' && inputs.check_overlay
+        run: sudo chown "$(id -u)" /dev/kvm
+
       - name: Test floating duck on a disposable Android 14 emulator
         if: github.event_name == 'workflow_dispatch' && inputs.check_overlay
         timeout-minutes: 15
-        working-directory: mobile/android
-        run: bash ../overlay/test-emulator.sh
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-boot-timeout: 240
+          working-directory: mobile/android
+          script: bash ../overlay/test-emulator.sh
 
       - name: Prepare Artifact
         run: |
