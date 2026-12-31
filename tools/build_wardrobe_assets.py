@@ -63,40 +63,40 @@ COAT_PALETTES = {
 LANDMARKS = [
     dict(le=(303, 81), re=(355, 107), crown=(306, 53, 15, 1.00),
          neck=(252, 158, 351, 166, 22), sg=(323, 92, 20, 86, 33, 0.70),
-         blush=((278, 105), (344, 125))),
+         blush=((267, 99),)),
     dict(le=(305, 79), re=(356, 106), crown=(308, 54, 15, 1.00),
          neck=(248, 158, 350, 167, 22), sg=(324, 90, 20, 86, 33, 0.70),
-         blush=((279, 104), (345, 124))),
+         blush=((267, 97),)),
     dict(le=(305, 81), re=(354, 108), crown=(306, 55, 15, 1.00),
          neck=(247, 158, 349, 167, 22), sg=(323, 92, 20, 86, 33, 0.70),
-         blush=((278, 106), (343, 126))),
+         blush=((265, 96),)),
     dict(le=(307, 80), re=(353, 111), crown=(306, 52, 17, 1.00),
          neck=(242, 158, 346, 167, 22), sg=(323, 93, 21, 85, 33, 0.72),
-         blush=((278, 105), (343, 127))),
+         blush=((264, 96),)),
     dict(le=(287, 75), re=(340, 102), crown=(292, 48, 14, 1.00),
          neck=(232, 156, 337, 166, 22), sg=(308, 87, 19, 89, 33, 0.55),
-         blush=((263, 99), (331, 121))),
+         blush=((245, 103),)),
     dict(le=(233, 76), re=(293, 76), crown=(258, 38, 0, 1.02),
          neck=(203, 152, 301, 154, 21), sg=(262, 76, 0, 100, 33, 0.0),
-         blush=((216, 104), (298, 104))),
+         blush=((213, 94),)),
     dict(le=(201, 82), re=(261, 77), crown=(225, 45, -6, 1.02),
          neck=(187, 154, 283, 155, 21), sg=(230, 80, -6, 100, 33, -0.15),
-         blush=((188, 110), (269, 103))),
+         blush=((189, 101),)),
     dict(le=(164, 104), re=(225, 84), crown=(187, 58, -18, 1.00),
          neck=(156, 165, 255, 158, 21), sg=(193, 94, -18, 98, 33, -0.35),
-         blush=((158, 130), (235, 107))),
+         blush=((154, 120),)),
     dict(le=(163, 106), re=(223, 83), crown=(184, 60, -19, 1.00),
          neck=(154, 166, 255, 159, 21), sg=(191, 95, -19, 96, 33, -0.35),
-         blush=((157, 132), (233, 107))),
+         blush=((154, 122),)),
     dict(le=(162, 107), re=(227, 82), crown=(190, 59, -19, 1.00),
          neck=(159, 166, 262, 158, 21), sg=(193, 95, -20, 98, 33, -0.32),
-         blush=((158, 133), (238, 106))),
+         blush=((156, 124),)),
     dict(le=(195, 92), re=(265, 77), crown=(223, 51, -11, 1.02),
          neck=(188, 158, 288, 154, 21), sg=(229, 85, -12, 102, 33, -0.12),
-         blush=((186, 118), (271, 103))),
+         blush=((190, 110),)),
     dict(le=(225, 81), re=(290, 75), crown=(253, 42, -5, 1.02),
          neck=(206, 154, 305, 153, 21), sg=(257, 78, -5, 102, 33, 0.0),
-         blush=((212, 108), (294, 102))),
+         blush=((213, 99),)),
 ]
 
 
@@ -256,14 +256,15 @@ def render_crown(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow):
     ]
     d.polygon(rot_pts([(cx + x, cy + y) for x, y in band_local], cx, cy, deg), fill=(242, 178, 28, 255))
     stroke_closed_poly(d, pts, ow)
-    gems = [
-        (-21 * S, -11 * S, (66, 165, 245, 255), 5.2 * S),
-        (0 * S, -15 * S, (239, 71, 111, 255), 6.2 * S),
-        (21 * S, -11 * S, (66, 165, 245, 255), 5.2 * S),
-    ]
-    for gx, gy, gcol, gr in gems:
-        px, py = rot_pts([(cx + gx, cy + gy)], cx, cy, deg)[0]
-        d.ellipse([px - gr, py - gr, px + gr, py + gr], fill=gcol)
+    # Rounded tips and a single heart-shaped jewel echo the duck's happy expression.
+    for x, y in ((-42, -36), (0, -48), (42, -36)):
+        px, py = rot_pts([(cx+x*S, cy+y*S)], cx, cy, deg)[0]
+        r = 6.2*S
+        d.ellipse((px-r,py-r,px+r,py+r), fill=COL_OUTLINE)
+        r *= .54
+        d.ellipse((px-r,py-r,px+r,py+r), fill=(255,215,70,255))
+    px, py = rot_pts([(cx, cy-13*S)], cx, cy, deg)[0]
+    draw_heart(d, px, py, 11*S, deg, (235,64,87,255))
 
 
 def render_beanie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, pom_bob=0.0):
@@ -314,17 +315,17 @@ def render_beanie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, pom_bob=0.0):
     stroke_closed_poly(d, dome_pts, ow)
 
     # 3. Folded cuff band (sky-teal with bold outline, pops on yellow/white/black!)
-    top_cuff = [(-62 * S, -10 * S), (0, -14 * S), (62 * S, -10 * S)]
-    bot_cuff = [(64 * S, 10 * S), (0, 6 * S), (-64 * S, 10 * S)]
+    top_cuff = quad_bezier((-62*S,-9*S), (0,-18*S), (62*S,-9*S))
+    bot_cuff = quad_bezier((63*S,10*S), (0,3*S), (-63*S,10*S))
     cuff_poly = rot_pts([(cx + x, cy + y) for x, y in (top_cuff + bot_cuff)], cx, cy, deg)
-    d.polygon(cuff_poly, fill=(64, 178, 174, 255))
+    d.polygon(cuff_poly, fill=(74, 196, 178, 255))
     # Lower cuff shade
     cuff_shade = [(-63 * S, 2 * S), (0, -2 * S), (63 * S, 2 * S), (64 * S, 10 * S), (0, 6 * S), (-64 * S, 10 * S)]
     d.polygon(rot_pts([(cx + x, cy + y) for x, y in cuff_shade], cx, cy, deg), fill=(44, 146, 144, 255))
     # Subtle rib ticks on cuff
-    for tx in range(-48, 52, 16):
-        p1, p2 = rot_pts([(cx + tx * S, cy - 10 * S), (cx + tx * S, cy + 7 * S)], cx, cy, deg)
-        d.line([p1, p2], fill=(34, 118, 118, 255), width=max(1, int(round(3.0 * S))))
+    for tx in (-40, -20, 0, 20, 40):
+        ticks = rot_pts([(cx+tx*S, cy-6*S), (cx+tx*S, cy+3*S)], cx, cy, deg)
+        stroke_polyline(d, ticks, 3*S, (31,143,137,255))
     stroke_closed_poly(d, cuff_poly, ow)
 
 
@@ -366,13 +367,13 @@ def render_sprout(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, sway=0.0):
         d.line([v1, v2], fill=(165, 240, 148, 255), width=max(1, int(round(3.0 * S))))
         stroke_closed_poly(d, pts_l, ow * 0.92)
 
-    draw_leaf(-1, -24 + sway * 1.4)
-    draw_leaf(+1, +20 + sway * 1.4)
+    draw_leaf(-1, 13 + sway * .6)
+    draw_leaf(+1, -6 + sway * .6)
 
 
 def render_halo(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, bob=0.0):
     """Floating golden angel halo ring with transparent center and tiny sparkles."""
-    hy = cy - 30 * S + bob * S
+    hy = cy - 36 * S + bob * S
     hx = cx
     rx_out, ry_out = 48 * S, 16.5 * S
     rx_in, ry_in = 33 * S, 8.5 * S
@@ -388,7 +389,7 @@ def render_halo(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, bob=0.0):
         hx, hy, deg,
     )
     # Render onto a sub-mask so hollow ring is super crisp with dark outline + golden fill + shade
-    ring_w = max(2, int(round(14.5 * S)))
+    ring_w = max(2, int(round(10 * S)))
     outline_w = int(round(ring_w + ow * 1.85))
     # Use closed polyline trick: append first two points so PIL joint closes cleanly
     closed_mid = mid_pts + [mid_pts[0], mid_pts[1]]
@@ -408,199 +409,88 @@ def render_halo(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, bob=0.0):
         draw_star(d, sx, sy, sr, sr * 0.32, (255, 232, 108, 255), (18, 18, 18, 255), ow * 0.55)
 
 
-def render_sunglasses(canvas: Image.Image, d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw, sc):
-    """Chunky cartoon black wayfarer sunglasses matching duck_sunglasses.png."""
-    W = total_w * sc
-    H = lens_h * sc
-    bridge = 10 * sc
-    half = (W - bridge) / 2.0
-    lw = half * (1.0 + 0.14 * yaw)
-    rw = half * (1.0 - 0.16 * yaw)
-    lx0 = cx - bridge / 2 - lw
-    lx1 = cx - bridge / 2
-    rx0 = cx + bridge / 2
-    rx1 = cx + bridge / 2 + rw
+def render_eyewear(d, style, eyes, yaw, S, *, still=False):
+    """Build both lenses in the eye-line basis. Compress only the far side."""
+    (lx, ly), (rx, ry) = eyes
+    dist = math.hypot(rx - lx, ry - ly)
+    cx, cy = (lx + rx) * .5, (ly + ry) * .5
+    deg = math.degrees(math.atan2(ry - ly, rx - lx))
+    frame = (24, 25, 34, 255)
+    dark = (40, 47, 64, 255)
+    stroke = 4.9 if still else 6.7
+    radius = 20.8 if still else 18.8
+    if style != "glasses":
+        radius += 1.5
 
-    def lens_poly(x0, x1, h_top, h_bot, inset_bot=0.14):
-        w = x1 - x0
-        return rot_pts([
-            (x0, cy - h_top),
-            (x1, cy - h_top),
-            (x1 - w * inset_bot, cy + h_bot),
-            (x0 + w * inset_bot, cy + h_bot),
-        ], cx, cy, deg)
+    def project(points):
+        return rot_pts([((cx + x) * S, (cy + y) * S) for x, y in points], cx * S, cy * S, deg)
 
-    if yaw > 0.25:
-        arm_pts = rot_pts([
-            (lx0 + 2 * sc, cy - H * 0.44),
-            (lx0 - 18 * sc, cy - H * 0.34),
-            (lx0 - 25 * sc, cy - H * 0.02),
-            (lx0 - 16 * sc, cy + H * 0.06),
-            (lx0 - 12 * sc, cy - H * 0.14),
-            (lx0 + 2 * sc, cy - H * 0.16),
-        ], cx, cy, deg)
-        d.polygon(arm_pts, fill=(18, 20, 26, 255))
-    elif yaw < -0.25:
-        arm_pts = rot_pts([
-            (rx1 - 2 * sc, cy - H * 0.44),
-            (rx1 + 22 * sc, cy - H * 0.32),
-            (rx1 + 32 * sc, cy + H * 0.06),
-            (rx1 + 21 * sc, cy + H * 0.12),
-            (rx1 + 16 * sc, cy - H * 0.10),
-            (rx1 - 2 * sc, cy - H * 0.16),
-        ], cx, cy, deg)
-        d.polygon(arm_pts, fill=(18, 20, 26, 255))
-    else:
-        for s_pts in [
-            [(lx0 + 2 * sc, cy - H * 0.44), (lx0 - 7 * sc, cy - H * 0.36),
-             (lx0 - 6 * sc, cy - H * 0.14), (lx0 + 2 * sc, cy - H * 0.16)],
-            [(rx1 - 2 * sc, cy - H * 0.44), (rx1 + 7 * sc, cy - H * 0.36),
-             (rx1 + 6 * sc, cy - H * 0.14), (rx1 - 2 * sc, cy - H * 0.16)],
-        ]:
-            d.polygon(rot_pts(s_pts, cx, cy, deg), fill=(18, 20, 26, 255))
+    def line(points, weight, color=frame):
+        stroke_polyline(d, project(points), weight * S, color)
 
-    bar = rot_pts([
-        (lx0 - 4 * sc, cy - H * 0.56),
-        (rx1 + 4 * sc, cy - H * 0.56),
-        (rx1 + 3 * sc, cy - H * 0.18),
-        (lx0 - 3 * sc, cy - H * 0.18),
-    ], cx, cy, deg)
-    d.polygon(bar, fill=(16, 18, 24, 255))
+    def disk(x, y, r, color):
+        px, py = project([(x, y)])[0]
+        d.ellipse((px-r*S, py-r*S, px+r*S, py+r*S), fill=color)
 
-    pad = 5.5 * sc
-    cw, ch = canvas.size
-    for x0, x1 in ((lx0, lx1), (rx0, rx1)):
-        d.polygon(lens_poly(x0 - pad, x1 + pad, H * 0.54 + pad * 0.6, H * 0.52 + pad, 0.16),
-                  fill=(16, 18, 24, 255))
-        inner = lens_poly(x0, x1, H * 0.44, H * 0.44, 0.15)
-        d.polygon(inner, fill=(32, 37, 46, 255))
+    # The bridge follows the face. The visible arm bends back towards the skull.
+    line(quad_bezier((-dist*.25, -1), (0, -11), (dist*.25, -1)), stroke)
+    for sign in (-1, 1):
+        # The dancing duck rolls its head as it turns. The smaller eye remains
+        # on the viewer's right even when the eye line slopes the other way.
+        far = max(0, sign * yaw) if still else (.25 + abs(yaw)*.55 if sign > 0 else 0)
+        x = sign * (dist / 2 - (0 if still else 6 * far))
+        w = radius * (1 - .34 * far)
+        h = radius * (1 - .14 * far)
+        if (still and sign == 1) or (not still and sign == -1 and yaw > .4):
+            start = x + sign * w * .9
+            length = 33 if still else 12
+            line([(start, -5), (start + sign * length * .74, -10),
+                  (start + sign * length, -8)], stroke)
 
-        # Clip diagonal shine stripes strictly inside the inner lens trapezoid mask
-        ix0 = max(0, int(math.floor(min(p[0] for p in inner))) - 2)
-        iy0 = max(0, int(math.floor(min(p[1] for p in inner))) - 2)
-        ix1 = min(cw, int(math.ceil(max(p[0] for p in inner))) + 2)
-        iy1 = min(ch, int(math.ceil(max(p[1] for p in inner))) + 2)
-        bw, bh = max(1, ix1 - ix0), max(1, iy1 - iy0)
-
-        lens_mask = Image.new("L", (bw, bh), 0)
-        ImageDraw.Draw(lens_mask).polygon([(p[0] - ix0, p[1] - iy0) for p in inner], fill=255)
-        shine_crop = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
-        sd = ImageDraw.Draw(shine_crop)
-        w_l = x1 - x0
-        for off, sw in ((0.26, 0.15), (0.52, 0.08)):
-            sx = x0 + w_l * off
-            stripe = rot_pts([
-                (sx + w_l * 0.10, cy - H * 0.48),
-                (sx + w_l * (0.10 + sw), cy - H * 0.48),
-                (sx - w_l * 0.08, cy + H * 0.48),
-                (sx - w_l * (0.08 + sw), cy + H * 0.48),
-            ], cx, cy, deg)
-            sd.polygon([(p[0] - ix0, p[1] - iy0) for p in stripe], fill=(215, 224, 236, 255))
-
-        shine_arr = np.array(shine_crop)
-        shine_arr[:, :, 3] = np.minimum(shine_arr[:, :, 3], np.array(lens_mask))
-        canvas.alpha_composite(Image.fromarray(shine_arr, "RGBA"), (ix0, iy0))
-
-        rx_dot = x0 + 2 * sc if x0 == lx0 else x1 - 2 * sc
-        dx_d, dy_d = rot_pts([(rx_dot, cy - H * 0.39)], cx, cy, deg)[0]
-        r_dot = 2.6 * sc
-        d.ellipse([dx_d - r_dot, dy_d - r_dot, dx_d + r_dot, dy_d + r_dot], fill=(205, 215, 228, 255))
+        if style == "glasses":
+            # Clear lenses preserve the original eyes, including the happy expression.
+            def arc(a, b, inset=0):
+                return [(x + (w-inset)*math.cos(t), (h-inset)*math.sin(t))
+                        for t in np.linspace(a, b, 56)]
+            line(arc(0, math.tau), stroke)
+            line(arc(3.68, 4.51), stroke*.42, (150, 173, 195, 255))
+            line(arc(.28, 1.23, stroke*.49), stroke*.32, (102, 133, 156, 255))
+            if far == 0:
+                disk(x + sign*w*.97, -4, stroke*.36, (255, 192, 75, 255))
+        elif style == "sunglasses":
+            # Soft-cornered wayfarer, with short glints well inside the rim.
+            h *= .78
+            lens = []
+            for a in np.linspace(0, math.tau, 64, endpoint=False):
+                u = math.copysign(abs(math.cos(a))**.54, math.cos(a))
+                v = math.copysign(abs(math.sin(a))**.64, math.sin(a))
+                lens.append((x + w*u*(.95-.09*v), h*v))
+            corners = project(lens)
+            d.polygon(corners, fill=dark)
+            stroke_closed_poly(d, corners, stroke*S, frame)
+            for u, length, width in ((-.22, .75, .17), (.15, .44, .09)):
+                line([(x+w*u, -h*.47), (x+w*(u-.24*length), h*(length-.47))],
+                     w*width, (217, 231, 249, 255))
+        else:
+            # Keep stepped edges on pixel shades, but scale each side independently.
+            grid = ("1111111111", "1122112111", "1112211211", "1111221111",
+                    "0111111110", "0011111100", "0001111000")
+            for row, bits in enumerate(grid):
+                for col, bit in enumerate(bits):
+                    if bit == "0":
+                        continue
+                    px, py = x + (col-5)*w*.215, (row-3.5)*h*.23
+                    pw, ph = w*.215+.45, h*.23+.45
+                    quad = project([(px,py),(px+pw,py),(px+pw,py+ph),(px,py+ph)])
+                    d.polygon(quad, fill=frame if bit == "1" else (221, 237, 255, 255))
 
 
-def render_round_glasses(d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw, sc):
-    """Scholar round thin-gold/dark-rimmed glasses with translucent lens tint and diagonal shine."""
-    W = total_w * sc
-    bridge = 14 * sc
-    half = (W - bridge) / 2.0
-    rx_l = half * 0.56 * (1.0 + 0.12 * yaw)
-    rx_r = half * 0.56 * (1.0 - 0.12 * yaw)
-    ry = lens_h * 0.58 * sc
+def mask_bill(layer, bill):
+    """Keep the bill in front of the frames even on three-quarter views."""
+    mask = cv2.dilate(bill.astype(np.uint8), np.ones((5, 5), np.uint8))
+    mask = cv2.resize(mask, layer.size, interpolation=cv2.INTER_NEAREST)
+    layer.paste((0, 0, 0, 0), (0, 0), Image.fromarray(mask * 255))
 
-    clx = cx - bridge * 0.5 - rx_l
-    crx = cx + bridge * 0.5 + rx_r
-
-    # Side temple arm hugging head contour snugly
-    if yaw > 0.25:
-        arm = rot_pts([(clx - rx_l, cy - 2 * sc), (clx - rx_l - 15 * sc, cy - 1 * sc)], cx, cy, deg)
-        stroke_polyline(d, arm, 5.2 * sc, (44, 49, 66, 255))
-    elif yaw < -0.25:
-        arm = rot_pts([(crx + rx_r, cy - 2 * sc), (crx + rx_r + 16 * sc, cy + 4 * sc)], cx, cy, deg)
-        stroke_polyline(d, arm, 5.2 * sc, (44, 49, 66, 255))
-
-    # Curved nose bridge
-    b_pts = rot_pts(
-        quad_bezier((clx + rx_l - 1 * sc, cy - 2 * sc), (cx, cy - 10 * sc), (crx - rx_r + 1 * sc, cy - 2 * sc), 12),
-        cx, cy, deg,
-    )
-    stroke_polyline(d, b_pts, 6.2 * sc, (18, 18, 18, 255))
-    stroke_polyline(d, b_pts, 3.0 * sc, (201, 151, 44, 255))
-
-    for lx, rx_i in ((clx, rx_l), (crx, rx_r)):
-        ring = rot_pts(
-            [(lx + rx_i * math.cos(a), cy + ry * math.sin(a)) for a in np.linspace(0, math.tau, 36, endpoint=False)],
-            cx, cy, deg,
-        )
-        # Translucent sky-blue lens tint (shows cute eyes cleanly!)
-        d.polygon(ring, fill=(195, 230, 255, 95))
-        # Crisp diagonal glassy silver-ice shine (avoids >235 pure-white edge artifact on transparent GIF lenses)
-        shine = rot_pts([
-            (lx - rx_i * 0.42, cy + ry * 0.36),
-            (lx - rx_i * 0.14, cy - ry * 0.42),
-            (lx + rx_i * 0.08, cy - ry * 0.42),
-            (lx - rx_i * 0.22, cy + ry * 0.36),
-        ], cx, cy, deg)
-        d.polygon(shine, fill=(212, 230, 248, 190))
-        # Outer dark rim + inner gold rim (crisp on yellow, white, AND black coats!)
-        closed = ring + [ring[0], ring[1]]
-        d.line(closed, fill=(28, 32, 44, 255), width=max(2, int(round(6.8 * sc))), joint="curve")
-        d.line(closed, fill=(208, 160, 52, 255), width=max(1, int(round(3.0 * sc))), joint="curve")
-
-
-def render_pixel_shades(d: ImageDraw.ImageDraw, cx, cy, deg, total_w, lens_h, yaw, sc):
-    """Iconic 8-bit 'Deal With It' black pixel sunglasses with crisp white stepped glints."""
-    # Grid: 22 cols x 7 rows (0 = empty, 1 = black frame, 2 = white glint)
-    grid = [
-        "1111111111111111111111",
-        "1122111111111122111111",
-        "1112211111111112211111",
-        "1111221111001111221111",
-        "0111111110000111111110",
-        "0011111100000011111100",
-        "0001111000000001111000",
-    ]
-    rows = len(grid)
-    cols = len(grid[0])
-    pw = (total_w * 1.12 * sc) / cols
-    ph = (lens_h * 1.10 * sc) / rows
-    x0 = cx - (cols * pw) / 2.0
-    y0 = cy - (rows * ph) / 2.0
-
-    # Pixel side arm on visible profile side
-    arm_cells = []
-    if yaw > 0.25:
-        arm_cells = [(-1, 0), (-2, 0), (-3, 0), (-4, 1), (-5, 1)]
-    elif yaw < -0.25:
-        arm_cells = [(cols, 0), (cols + 1, 0), (cols + 2, 0), (cols + 3, 1), (cols + 4, 1)]
-    for gc, gr in arm_cells:
-        rx0, ry0 = x0 + gc * pw, y0 + gr * ph
-        pts = rot_pts([(rx0, ry0), (rx0 + pw + 0.5, ry0), (rx0 + pw + 0.5, ry0 + ph + 0.5), (rx0, ry0 + ph + 0.5)],
-                      cx, cy, deg)
-        d.polygon(pts, fill=(16, 18, 22, 255))
-
-    # Slight 3/4 horizontal scaling per side
-    for gr, line in enumerate(grid):
-        for gc, ch in enumerate(line):
-            if ch == "0":
-                continue
-            rx0, ry0 = x0 + gc * pw, y0 + gr * ph
-            pts = rot_pts([
-                (rx0, ry0),
-                (rx0 + pw + 0.6, ry0),
-                (rx0 + pw + 0.6, ry0 + ph + 0.6),
-                (rx0, ry0 + ph + 0.6),
-            ], cx, cy, deg)
-            col = (16, 18, 22, 255) if ch == "1" else (240, 244, 248, 255)
-            d.polygon(pts, fill=col)
 
 
 def render_blush(d: ImageDraw.ImageDraw, cheeks, deg, rw, rh, S):
@@ -633,7 +523,7 @@ def render_scarf(d: ImageDraw.ImageDraw, p0, p1, p2, band_h, ow, S, t_tail=0.44,
 
     tx, ty, _ = bezier_point_and_angle(p0, p1, p2, t_tail)
     ty += 4 * S
-    tw, th = 28 * S, 58 * S
+    tw, th = 29 * S, 53 * S
     tail_poly = [
         (tx - tw * 0.48, ty),
         (tx + tw * 0.48, ty),
@@ -647,7 +537,7 @@ def render_scarf(d: ImageDraw.ImageDraw, p0, p1, p2, band_h, ow, S, t_tail=0.44,
         (tx + tw * 0.58 + sway, ty + th),
         (tx + tw * 0.30 + sway, ty + th),
     ], fill=(190, 42, 46, 255))
-    st_y0, st_y1 = 0.72, 0.84
+    st_y0, st_y1 = 0.62, 0.77
     d.polygon([
         (tx - tw * 0.46 + sway * st_y0, ty + th * st_y0),
         (tx + tw * 0.54 + sway * st_y0, ty + th * st_y0 - 2 * S),
@@ -666,38 +556,22 @@ def render_scarf(d: ImageDraw.ImageDraw, p0, p1, p2, band_h, ow, S, t_tail=0.44,
         stroke_polyline(d, list(ep), ow)
 
 
-def render_bowtie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow):
-    """Dapper crimson cartoon bowtie with center knot."""
-    for side in (-1, 1):
-        wing = rot_pts([
-            (cx, cy),
-            (cx + side * 34 * S, cy - 20 * S),
-            (cx + side * 37 * S, cy - 6 * S),
-            (cx + side * 37 * S, cy + 6 * S),
-            (cx + side * 34 * S, cy + 20 * S),
-        ], cx, cy, deg)
-        d.polygon(wing, fill=(224, 62, 62, 255))
-        # Lower shadow fold
-        wing_sh = rot_pts([
-            (cx, cy + 2 * S),
-            (cx + side * 36 * S, cy + 4 * S),
-            (cx + side * 34 * S, cy + 20 * S),
-        ], cx, cy, deg)
-        d.polygon(wing_sh, fill=(188, 38, 44, 255))
-        stroke_closed_poly(d, wing, ow)
-        # Inner crease line
-        c1, c2 = rot_pts([(cx + side * 10 * S, cy), (cx + side * 24 * S, cy - 4 * S)], cx, cy, deg)
-        stroke_polyline(d, [c1, c2], ow * 0.48)
+def render_bowtie(d, cx, cy, deg, S, ow):
+    """Puffed ribbon loops and a rounded centre knot."""
+    def at(points):
+        return rot_pts([(cx+x*S, cy+y*S) for x,y in points], cx, cy, deg)
 
-    kr = 11 * S
-    knot = rot_pts([
-        (cx - kr * 0.9, cy - kr * 1.05),
-        (cx + kr * 0.9, cy - kr * 1.05),
-        (cx + kr, cy + kr * 1.05),
-        (cx - kr, cy + kr * 1.05),
-    ], cx, cy, deg)
-    d.polygon(knot, fill=(238, 78, 78, 255))
-    stroke_closed_poly(d, knot, ow)
+    for side in (-1, 1):
+        loop = quad_bezier((2, -5), (40, -35), (40, -6))
+        loop += quad_bezier((40, -6), (45, 35), (2, 6))
+        points = at([(side*x, y) for x,y in loop])
+        d.polygon(points, fill=(247,75,85,255))
+        stroke_polyline(d, at([(side*15, 2), (side*26, 6)]), ow*.60, (189,38,58,255))
+        stroke_polyline(d, at([(side*25, -10), (side*30, -12)]), ow*.45, (255,160,151,255))
+        stroke_closed_poly(d, points, ow)
+    knot = at([(11*math.cos(t), 12*math.sin(t)) for t in np.linspace(0,math.tau,32,endpoint=False)])
+    d.polygon(knot, fill=(230,49,71,255))
+    stroke_closed_poly(d, knot, ow*.84)
 
 
 def render_necktie(d: ImageDraw.ImageDraw, cx, cy, deg, S, ow, sway=0.0):
@@ -1077,7 +951,7 @@ def build_static_png_layers():
 
     # head_crown
     img, d = make_png_canvas()
-    render_crown(d, 116 * S, 44 * S, 7.0, 0.72 * S, ow)
+    render_crown(d, 114 * S, 45 * S, 2.0, 0.71 * S, ow)
     finish_png_layer(img).save(OUT_PNG_DIR / "head_crown.png", "PNG")
 
     # head_beanie
@@ -1087,35 +961,26 @@ def build_static_png_layers():
 
     # head_sprout
     img, d = make_png_canvas()
-    render_sprout(d, hx - 1 * S, 39 * S, 4.0, 0.64 * S, ow * 0.80)
+    render_sprout(d, hx, 38 * S, 3.0, 0.51 * S, ow * 0.76)
     finish_png_layer(img).save(OUT_PNG_DIR / "head_sprout.png", "PNG")
 
     # head_halo
     img, d = make_png_canvas()
-    render_halo(d, hx + 1 * S, 45 * S, 3.0, 0.72 * S, ow * 0.70)
+    render_halo(d, hx, 39 * S, 2.0, 0.55 * S, ow * 0.60)
     finish_png_layer(img).save(OUT_PNG_DIR / "head_halo.png", "PNG")
 
-    # Eye anchor on 256x256 duck_classic.png: left eye ~(66, 90), right eye ~(108, 97)
-    ecx, ecy, edeg = 87 * S, 87 * S, 6.0
-
-    # face_sunglasses
-    img, d = make_png_canvas()
-    render_sunglasses(img, d, 87 * S, 86 * S, 5.0, 96, 30, -0.38, 1.03 * S)
-    finish_png_layer(img).save(OUT_PNG_DIR / "face_sunglasses.png", "PNG")
-
-    # face_glasses
-    img, d = make_png_canvas()
-    render_round_glasses(d, ecx, ecy, edeg, 94, 29, -0.38, 1.00 * S)
-    finish_png_layer(img).save(OUT_PNG_DIR / "face_glasses.png", "PNG")
-
-    # face_pixel_shades
-    img, d = make_png_canvas()
-    render_pixel_shades(d, 87 * S, 86 * S, 5.0, 96, 29, -0.38, 1.02 * S)
-    finish_png_layer(img).save(OUT_PNG_DIR / "face_pixel_shades.png", "PNG")
+    # Shared eye centres, with the far rim tucked behind the bill.
+    pixels = np.asarray(classic)
+    bill = (pixels[:, :, 0] > 208) & (pixels[:, :, 1] < 181) & (pixels[:, :, 2] < 108)
+    for style in ("glasses", "sunglasses", "pixel_shades"):
+        img, d = make_png_canvas()
+        render_eyewear(d, style, ((64, 87), (109, 94)), -.62, S, still=True)
+        mask_bill(img, bill)
+        finish_png_layer(img).save(OUT_PNG_DIR / f"face_{style}.png", "PNG")
 
     # face_blush (visible right cheek matching duck_happy.png — avoids overlapping left beak!)
     img, d = make_png_canvas()
-    render_blush(d, ((126 * S, 112 * S),), 4.0, 13.5, 7.5, S)
+    render_blush(d, ((130 * S, 112 * S),), 3.0, 12.5, 7, S)
     finish_png_layer(img).save(OUT_PNG_DIR / "face_blush.png", "PNG")
 
     # Neck curve on 256x256 duck_classic.png: left (52, 134), control (112, 155), right (170, 131)
@@ -1129,18 +994,18 @@ def build_static_png_layers():
     # neck_bowtie
     img, d = make_png_canvas()
     bx, by, bang = bezier_point_and_angle(np0, np1, np2, 0.38)
-    render_bowtie(d, bx, by + 5 * S, bang, 0.82 * S, ow * 0.88)
+    render_bowtie(d, bx, by + 5 * S, bang * .45, 0.81 * S, ow * 0.90)
     finish_png_layer(img).save(OUT_PNG_DIR / "neck_bowtie.png", "PNG")
 
     # neck_tie
     img, d = make_png_canvas()
     tx, ty, tang = bezier_point_and_angle(np0, np1, np2, 0.38)
-    render_necktie(d, tx, ty + 4 * S, tang * 0.5, 0.78 * S, ow * 0.85, sway=-3 * S)
+    render_necktie(d, tx, ty + 2 * S, tang * 0.3, 0.64 * S, ow * 0.82, sway=-1 * S)
     finish_png_layer(img).save(OUT_PNG_DIR / "neck_tie.png", "PNG")
 
     # neck_bell
     img, d = make_png_canvas()
-    render_bell_collar(d, np0, np1, np2, 13.5 * S, ow * 0.85, 0.78 * S, t_bell=0.38)
+    render_bell_collar(d, np0, np1, np2, 12.5 * S, ow * 0.85, 0.74 * S, t_bell=0.38)
     finish_png_layer(img).save(OUT_PNG_DIR / "neck_bell.png", "PNG")
 
     # Sync identical copies into mobile/www/assets/wardrobe/png/
@@ -1276,7 +1141,7 @@ def make_happy_coat_frame(base_canvas: Image.Image, coat: str, lm: dict, frame_i
     cheek_col = (255, 130, 150, 255) if coat == "black" else (255, 145, 118, 255)
     for bx, by in lm["blush"]:
         px, py = (bx + SHIFT_X) * GIF_SS, (by + SHIFT_Y) * GIF_SS
-        rw, rh = 14 * GIF_SS, 8.5 * GIF_SS
+        rw, rh = 10 * GIF_SS, 6.4 * GIF_SS
         pts = [(px + rw * math.cos(a), py + rh * math.sin(a))
                for a in np.linspace(0, math.tau, 24, endpoint=False)]
         d.polygon(rot_pts(pts, px, py, deg), fill=cheek_col)
@@ -1475,6 +1340,12 @@ def build_animated_layers():
 
     # Measure exact skull dome center & top edge on all 12 frames so headwear never slides
     skull_domes = [measure_skull_dome(raw_frames[i], LANDMARKS[i]) for i in range(12)]
+    bills = []
+    for rgb in raw_frames:
+        bill = np.zeros((CANVAS, CANVAS), dtype=np.uint8)
+        h, w = min(rgb.shape[0], CANVAS - SHIFT_Y), min(rgb.shape[1], CANVAS - SHIFT_X)
+        bill[SHIFT_Y:SHIFT_Y+h, SHIFT_X:SHIFT_X+w] = segment_frame(rgb)[2][:h, :w]
+        bills.append(bill)
 
     layers = {}
     for coat in ("yellow", "white", "black"):
@@ -1508,38 +1379,35 @@ def build_animated_layers():
             cy_s = (cy + SHIFT_Y) * S
             phase = i * math.tau / 12.0
             if key == "head_crown":
-                render_crown(d, (dome_cx + SHIFT_X) * S, (y_top + 10.5 + SHIFT_Y) * S, deg * 0.80, sc * S, 10.0 * sc * S)
+                render_crown(d, (dome_cx + SHIFT_X) * S, (y_top + 2 + SHIFT_Y) * S, deg * 0.72, sc * S, 9.0 * sc * S)
             elif key == "head_beanie":
                 # Lock cuff center exactly onto upper skull dome centerline & constant depth from y_top
-                b_deg = deg * 0.58
+                b_deg = deg * 0.48
                 b_sc = max(0.90, min(1.00, (dome_w / 116.0) * 0.94))
                 b_cx = (dome_cx + SHIFT_X) * S
-                b_cy = (y_top + 11.5 + SHIFT_Y) * S
+                b_cy = (y_top + 2 + SHIFT_Y) * S
                 render_beanie(d, b_cx, b_cy, b_deg, b_sc * S, ow * 0.94, pom_bob=math.sin(phase) * 1.2)
             elif key == "head_sprout":
-                render_sprout(d, (dome_cx + SHIFT_X) * S, (y_top + 6.5 + SHIFT_Y) * S, deg * 0.78, sc * 0.98 * S, ow * 0.85, sway=math.sin(phase) * 6.0)
+                render_sprout(d, (dome_cx + SHIFT_X) * S, (y_top + 2.5 + SHIFT_Y) * S, deg * 0.64, sc * 0.94 * S, ow * 0.77, sway=math.sin(phase) * 4.0)
             elif key == "head_halo":
-                render_halo(d, (dome_cx + SHIFT_X) * S, (y_top + 9.0 + SHIFT_Y) * S, deg * 0.55, sc * 0.98 * S, ow * 0.78, bob=math.sin(phase) * 5.0)
+                render_halo(d, (dome_cx + SHIFT_X) * S, (y_top + 4 + SHIFT_Y) * S, deg * 0.35, sc * 0.93 * S, ow * 0.70, bob=math.sin(phase) * 2)
             frames.append(finish_gif_acc(img))
         layers[key] = frames
 
-    # Facewear layers
+    # Facewear layers use the same landmark pair for all frame styles.
     for key in ("face_sunglasses", "face_glasses", "face_pixel_shades", "face_blush"):
         frames = []
         for i, lm in enumerate(LANDMARKS):
             img, d = make_gif_acc_canvas()
-            scx, scy, deg, total_w, lens_h, yaw = lm["sg"]
-            cx_s = (scx + SHIFT_X) * S
-            cy_s = (scy + SHIFT_Y) * S
-            if key == "face_sunglasses":
-                render_sunglasses(img, d, cx_s, cy_s, deg, total_w, lens_h, yaw, S)
-            elif key == "face_glasses":
-                render_round_glasses(d, cx_s, cy_s, deg, total_w * 1.04, lens_h, yaw, S)
-            elif key == "face_pixel_shades":
-                render_pixel_shades(d, cx_s, cy_s, deg, total_w, lens_h, yaw, S)
-            elif key == "face_blush":
-                cheeks = tuple(((bx + SHIFT_X) * S, (by + SHIFT_Y) * S) for bx, by in lm["blush"])
-                render_blush(d, cheeks, lm["crown"][2], 14.0, 8.5, S)
+            def canvas_pos(p):
+                return (p[0] + SHIFT_X, p[1] + SHIFT_Y)
+            if key == "face_blush":
+                cheeks = [((x+SHIFT_X)*S, (y+SHIFT_Y)*S) for x, y in lm["blush"]]
+                render_blush(d, cheeks, lm["crown"][2], 10, 6.4, S)
+            else:
+                eyes = (canvas_pos(lm["le"]), canvas_pos(lm["re"]))
+                render_eyewear(d, key[5:], eyes, lm["sg"][5], S)
+            mask_bill(img, bills[i])
             frames.append(finish_gif_acc(img))
         layers[key] = frames
 
@@ -1552,7 +1420,7 @@ def build_animated_layers():
             yaw = lm["sg"][5]
             phase = i * math.tau / 12.0
             sway = math.sin(phase) * 6.0 * S
-            t_front = 0.56 if yaw > 0.2 else (0.44 if yaw < -0.15 else 0.50)
+            t_front = .50 + .13 * yaw
             if key == "neck_scarf":
                 render_scarf(d, p0, p1, p2, 25 * S, ow, S, t_tail=t_front, sway=sway)
             elif key == "neck_bowtie":

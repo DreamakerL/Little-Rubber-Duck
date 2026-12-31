@@ -98,6 +98,38 @@ class WardrobeAssetTests(unittest.TestCase):
                 self.assertGreaterEqual(int(xs.min()), 4, f"Accessory PNG {name} clips/crowds left edge: x_min={int(xs.min())}")
                 self.assertLessEqual(int(xs.max()), 251, f"Accessory PNG {name} clips/crowds right edge: x_max={int(xs.max())}")
 
+    def test_glasses_leave_pupils_clear_and_headwear_clear_of_lenses(self):
+        # Eye centres in the 256 px static art, then the 12 original dance poses.
+        eyes = [
+            ((64, 87), (109, 96)),
+            ((303, 81), (355, 107)), ((305, 79), (356, 106)), ((305, 81), (354, 108)),
+            ((307, 80), (353, 111)), ((287, 75), (340, 102)), ((233, 76), (293, 76)),
+            ((201, 82), (261, 77)), ((164, 104), (225, 84)), ((163, 106), (223, 83)),
+            ((162, 107), (227, 82)), ((195, 92), (265, 77)), ((225, 81), (290, 75)),
+        ]
+        names = ("coat_yellow", *FACE_LAYERS, *HEAD_LAYERS)
+        sheets = {n: np.asarray(Image.open(MOBILE_SHEET_DIR / f"{n}_sheet.png").convert("RGBA")) for n in names}
+        for index, pair in enumerate(eyes):
+            layers = {}
+            for name in names:
+                if index == 0:
+                    layers[name] = np.asarray(Image.open(PNG_DIR / f"{name}.png").convert("RGBA"))
+                else:
+                    layers[name] = sheets[name][:, (index-1)*300:index*300]
+            for x, y in pair:
+                if index:
+                    x, y = round((x+21)/1.8), round((y+44)/1.8)
+                self.assertLess(layers["face_glasses"][y-2:y+3, x-2:x+3, 3].max(), 128, index)
+            base = layers["coat_yellow"]
+            bill = (base[..., 0] > 209) & (base[..., 1] < 176) & (base[..., 2] < 100) & (base[..., 3] > 128)
+            bill[143:] = False  # ignore feet
+            for face in FACE_LAYERS:
+                mask = layers[face][..., 3] > 128
+                self.assertFalse(np.any(mask & bill), (face, index))
+                for head in HEAD_LAYERS:
+                    overlap = mask & (layers[head][..., 3] > 128)
+                    self.assertLessEqual(np.count_nonzero(overlap), 5, (head, face, index))
+
     def test_coat_black_happy_beak_border_stays_dark(self):
         arr = np.array(Image.open(PNG_DIR / "coat_black_happy.png").convert("RGBA"))
         happy_src = np.array(Image.open(CODE_ASSETS_DIR / "duck_happy.png").convert("RGBA"))

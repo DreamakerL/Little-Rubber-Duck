@@ -246,7 +246,7 @@ test("index.html uses relative paths, mobile viewport meta, canvas, 3 tabs, and 
 
 test("sw.js precaches all core files, audio, icons, 21 PNGs, and 21 sprite sheets that exist on disk", async () => {
   const swSource = readWww("sw.js");
-  assert.match(swSource, /CACHE_NAME\s*=\s*["']duck-pwa-v6["']/);
+  assert.match(swSource, /CACHE_NAME\s*=\s*["']duck-pwa-v7["']/);
 
   const harness = createSwHarness();
   await harness.dispatchLifecycle("install");
@@ -288,12 +288,12 @@ test("sw.js precaches all core files, audio, icons, 21 PNGs, and 21 sprite sheet
   }
 
   // Activation must evict the old silent version and all prior audio caches.
-  for (const version of [1, 2, 3, 4]) harness.cachesStore.set(`duck-pwa-v${version}`, new Map());
+  for (const version of [1, 2, 3, 4, 5, 6]) harness.cachesStore.set(`duck-pwa-v${version}`, new Map());
   harness.cachesStore.set("old-unrelated-cache", new Map());
   await harness.dispatchLifecycle("activate");
-  for (const version of [1, 2, 3, 4]) assert.ok(harness.deletedCaches.includes(`duck-pwa-v${version}`));
+  for (const version of [1, 2, 3, 4, 5, 6]) assert.ok(harness.deletedCaches.includes(`duck-pwa-v${version}`));
   assert.ok(harness.deletedCaches.includes("old-unrelated-cache"));
-  assert.ok(harness.cachesStore.has("duck-pwa-v6"));
+  assert.ok(harness.cachesStore.has("duck-pwa-v7"));
   assert.ok(harness.clientsClaimCalled, "sw.js should call self.clients.claim() on activate");
 });
 

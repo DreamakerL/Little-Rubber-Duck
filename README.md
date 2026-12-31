@@ -31,6 +31,18 @@ Windows 版默认单击摸头、双击聊天。想让每次点击都叫一声，
 
 手机端在 **设置 → 轻点小鸭反馈** 里选「叫一声（嘎）」，回到首页轻点小鸭。静音时仍会张嘴。
 
+## 📱 让小鸭住到安卓桌面
+
+1. 安装 [安卓 APK](https://github.com/DreamakerL/Little-Rubber-Duck/releases/latest/download/LittleRubberDuck-Android.apk)，打开 **设置 → 桌面小鸭**。
+2. 在系统设置里找到「桌面小黄鸭」，允许 **显示在其他应用上层**，再返回应用。
+3. 选好大小并确认开关已开启，然后回到手机主屏幕。
+
+轻点小鸭可以摸头或嘎嘎叫，拖动能换位置，长按会回到应用。悬浮小鸭会记住位置，跟随应用里的穿搭、动图和静音设置。回到应用时会自动隐藏，避免挡住操作。
+
+随时可以在设置里关掉悬浮窗。允许通知后，也可以直接点通知里的「收起小鸭」。部分系统界面会暂时隐藏悬浮窗。
+
+> 跨应用悬浮仅适用于支持悬浮窗权限的 Android 6.0 及以上原生 APK。iPhone、iPad 和手机浏览器使用应用内陪伴。
+
 ## 📦 选一个版本
 
 | 平台 | 使用方法 |
@@ -50,6 +62,8 @@ Windows 版默认单击摸头、双击聊天。想让每次点击都叫一声，
 | 点击话题气泡 | 左键接着聊，右键关闭。 |
 
 ## ✨ 还能怎么玩
+
+![新版衣橱搭配，第一排为透明圆框眼镜与不同毛色、头饰和颈饰的组合](docs/wardrobe.png)
 
 - **自由换装**　3 种毛色与头饰、脸饰、颈饰可组合出 375 套装扮，支持静态 PNG 和摇摆 GIF。
 - **小黄鸭调试法**　说清目标、描述现状、缩小范围、检验假设，最后做一次最小验证。点「我顿悟啦！」让小鸭陪你庆祝。
@@ -80,6 +94,10 @@ python -m http.server 8000 --directory mobile/www
 
 浏览器打开 [localhost:8000](http://localhost:8000/)。静态内容位于 `mobile/www/`，安卓项目由 [构建流程](.github/workflows/build-android-apk.yml) 生成。
 
+本地构建安卓应用时，在 `mobile/` 下运行 `npm ci` 和 `npm run cap:add:android`。已有安卓工程时，改用 `npm run cap:sync` 同步代码和素材。这两个脚本会把悬浮窗插件写入 Capacitor 生成的工程，需安装 Python。
+
+悬浮窗使用 Android 的 [TYPE_APPLICATION_OVERLAY](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/core/java/android/view/WindowManager.java#L2190-L2204) 和[前台服务](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/core/java/android/content/pm/ServiceInfo.java#L479-L525)，需要用户主动授权。
+
 ### 自动化测试
 
 ```bash
@@ -100,6 +118,7 @@ node --test tests/test_mobile_core.mjs tests/test_mobile_pwa.mjs
 | `code/` | 桌面窗口、混音播放、对话与调试、衣橱、本地设置 |
 | `code/assets/` | 图标、音效、PNG 和 GIF 分层素材 |
 | `mobile/` | 手机网页、离线缓存与 Capacitor 配置 |
+| `mobile/overlay/` | 安卓悬浮窗、原生动画和触控、模拟器测试 |
 | `tools/` | 素材生成、语料导出与 Windows 版本信息 |
 | `tests/` | Python 和 Node.js 测试 |
 | `.github/workflows/` | 部署 GitHub Pages，构建并上传安卓 APK |

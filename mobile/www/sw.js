@@ -1,4 +1,4 @@
-const CACHE_NAME = "duck-pwa-v6";
+const CACHE_NAME = "duck-pwa-v7";
 
 const WARDROBE_LAYERS = [
   "coat_black",
