@@ -1,4 +1,5 @@
 import { DialogueEngine, LifeScheduler } from "./duck_brain.js";
+import { QuackPlayer } from "./quack.js";
 import {
   PROTOCOLS,
   PROVIDER_PRESETS,
@@ -144,6 +145,7 @@ function defaultState() {
   return {
     wardrobe: { ...DEFAULT_WARDROBE },
     mode: "png",
+    tap_action: "pet",
     interval_sec: 1800,
     sound_enabled: true,
     dnd: false,
@@ -172,6 +174,7 @@ function loadState(wardrobeMeta) {
     return {
       wardrobe: normalizeWardrobe(parsed.wardrobe, wardrobeMeta),
       mode: parsed.mode === "gif" ? "gif" : "png",
+      tap_action: parsed.tap_action === "quack" ? "quack" : "pet",
       interval_sec: validIntervals.includes(intervalNum) ? intervalNum : base.interval_sec,
       sound_enabled: typeof parsed.sound_enabled === "boolean" ? parsed.sound_enabled : true,
       dnd: typeof parsed.dnd === "boolean" ? parsed.dnd : false,
@@ -262,8 +265,8 @@ async function initApp() {
 
   // Runtime UI state
   let chatSubmode = "chat";
-  let isHappy = false;
-  let happyTimer = null;
+  let expression = "normal";
+  let expressionTimer = null;
   let bubbleClickable = false;
   let bubbleTopicText = "";
   let reminderTimer = null;
@@ -271,6 +274,7 @@ async function initApp() {
   let toastTimer = null;
   let deferredInstallPrompt = null;
   let audioCtx = null;
+  const quackPlayer = new QuackPlayer("./assets/quack.wav");
 
   const threads = {
     chat: {
@@ -351,6 +355,7 @@ async function initApp() {
   const settingDnd = $("setting-dnd");
   const btnResetAll = $("btn-reset-all");
   const duckModeRadios = [...document.querySelectorAll('input[name="duck-mode"]')];
+  const tapActionRadios = [...document.querySelectorAll('input[name="tap-action"]')];
 
   const installGuideCard = $("install-guide-card");
   const btnInstallPwa = $("btn-install-pwa");
@@ -362,14 +367,14 @@ async function initApp() {
   };
   const tabBtns = [...document.querySelectorAll(".tab-btn")];
 
-  // Frame-locked canvas renderer (always pass full { wardrobe, mode, isHappy })
+  // Frame-locked canvas renderer (always pass full { wardrobe, mode, expression })
   const renderer = new DuckStageRenderer(duckCanvas, "./assets/wardrobe", { size: 220, fps: 20 });
 
   function syncDuck() {
     return renderer.setState({
       wardrobe: state.wardrobe,
       mode: state.mode,
-      isHappy,
+      expression,
     });
   }
 
@@ -383,16 +388,16 @@ async function initApp() {
     }, durationMs);
   }
 
+  function getAudioContext() {
+    const AudioCtor = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!audioCtx && AudioCtor) audioCtx = new AudioCtor();
+    return audioCtx;
+  }
+
   // Sound helper (assets chime with soft Web Audio fallback)
   function playWebAudioChime(done = false) {
     try {
-      const AudioCtor = globalThis.AudioContext || globalThis.webkitAudioContext;
-      if (!AudioCtor) {
-        return;
-      }
-      if (!audioCtx) {
-        audioCtx = new AudioCtor();
-      }
+      if (!getAudioContext()) return;
       if (audioCtx.state === "suspended") {
         audioCtx.resume?.().catch(() => {});
       }
@@ -476,15 +481,21 @@ async function initApp() {
     }
   }
 
-  // Happy reaction
-  function showHappy(durationMs = 2000) {
-    isHappy = true;
+  // Expression reactions (happy / quack)
+  function showExpression(nextExpr, durationMs) {
+    expression = nextExpr;
     syncDuck();
-    clearTimeout(happyTimer);
-    happyTimer = setTimeout(() => {
-      isHappy = false;
-      syncDuck();
+    clearTimeout(expressionTimer);
+    expressionTimer = setTimeout(() => {
+      if (expression === nextExpr) {
+        expression = "normal";
+        syncDuck();
+      }
     }, durationMs);
+  }
+
+  function showHappy(durationMs = 2000) {
+    showExpression("happy", durationMs);
   }
 
   // Speech bubble helper
@@ -538,6 +549,20 @@ async function initApp() {
 
     for (const radio of duckModeRadios) {
       radio.checked = radio.value === state.mode;
+    }
+    for (const radio of tapActionRadios) {
+      radio.checked = radio.value === state.tap_action;
+    }
+    btnPet.textContent = state.tap_action === "quack" ? "叫一声 📢" : "摸摸头 ❤️";
+    duckCanvas.setAttribute("aria-label", state.tap_action === "quack" ? "叫一声（嘎）" : "摸摸小黄鸭");
+    if (state.sound_enabled && state.tap_action === "quack") {
+      try {
+        quackPlayer.prepare(getAudioContext());
+      } catch {
+        // Use independent HTML audio elements when Web Audio is unavailable.
+      }
+    } else {
+      quackPlayer.stopAll();
     }
     settingSound.checked = state.sound_enabled;
     settingDnd.checked = state.dnd;
@@ -635,14 +660,33 @@ async function initApp() {
     }
   }
 
-  // Pet interaction
-  function handlePetDuck() {
+  // Pet / Quack interactions
+  function bounceDuck() {
     duckCanvas.classList.add("is-bouncing");
     setTimeout(() => duckCanvas.classList.remove("is-bouncing"), 180);
+  }
+
+  function handlePetDuck() {
+    bounceDuck();
     showHappy(2000);
     spawnHearts(5);
     globalThis.navigator?.vibrate?.(18);
     setBubble(engine.petResponse(), { clickable: false });
+  }
+
+  function handleQuackDuck() {
+    bounceDuck();
+    if (state.sound_enabled) quackPlayer.play();
+    showExpression("quack", 150);
+    globalThis.navigator?.vibrate?.(14);
+  }
+
+  function handleTapDuck() {
+    if (state.tap_action === "quack") {
+      handleQuackDuck();
+    } else {
+      handlePetDuck();
+    }
   }
 
   // Tab Navigation
@@ -1032,14 +1076,14 @@ async function initApp() {
     showToast(state.sound_enabled ? "已开启提示音效" : "已静音");
   });
 
-  duckCanvas.addEventListener("click", handlePetDuck);
+  duckCanvas.addEventListener("click", handleTapDuck);
   duckCanvas.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      handlePetDuck();
+      handleTapDuck();
     }
   });
-  btnPet.addEventListener("click", handlePetDuck);
+  btnPet.addEventListener("click", handleTapDuck);
 
   btnQuickChat.addEventListener("click", () => {
     chatSubmode = "chat";
@@ -1197,6 +1241,18 @@ async function initApp() {
       saveState(state);
       updateTopControls();
       syncDuck();
+    });
+  }
+
+  for (const radio of tapActionRadios) {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) {
+        return;
+      }
+      state.tap_action = radio.value === "quack" ? "quack" : "pet";
+      saveState(state);
+      updateTopControls();
+      showToast(state.tap_action === "quack" ? "轻点反馈已切为：叫一声（嘎）" : "轻点反馈已切为：摸头（冒爱心）");
     });
   }
 

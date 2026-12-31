@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { DialogueEngine, LifeScheduler } from "../mobile/www/js/duck_brain.js";
+import { QuackPlayer } from "../mobile/www/js/quack.js";
 import {
   PROTOCOLS,
   PROVIDER_PRESETS,
@@ -34,6 +35,34 @@ import {
 } from "../mobile/www/js/wardrobe.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+test("rapid taps reuse the decoded quack but keep independent playheads", async (t) => {
+  const buffer = {};
+  const started = [];
+  const stopped = [];
+  const context = {
+    decodeAudioData: t.mock.fn(async () => buffer),
+    createGain: () => ({ gain: {}, connect() {} }),
+    createBufferSource: () => ({
+      connect() {},
+      start() { started.push(this); },
+      stop() { stopped.push(this); },
+    }),
+  };
+  const fetch = t.mock.method(globalThis, "fetch", async () => ({ arrayBuffer: async () => new ArrayBuffer(1) }));
+  const player = new QuackPlayer("./assets/quack.wav");
+  await Promise.all([player.prepare(context), player.prepare(context)]);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(context.decodeAudioData.mock.callCount(), 1);
+  for (let i = 0; i < 10; i++) player.play();
+  assert.equal(new Set(started).size, 10);
+  assert.ok(started.every((s) => s.buffer === buffer));
+  assert.equal(stopped.length, 0);
+  started[0].onended();
+  player.stopAll();
+  assert.equal(stopped.length, 9);
+  assert.equal(player.active.size, 0);
+});
 const ROOT = resolve(__dirname, "..");
 const CORPUS_PATH = resolve(ROOT, "mobile/www/data/corpus.json");
 const CORPUS = JSON.parse(readFileSync(CORPUS_PATH, "utf-8"));
@@ -265,9 +294,21 @@ test("presetToWardrobe, matchingPreset, visibleFacewear, layerNamesForState, and
     layerNamesForState({ ...full, facewear: "glasses" }, true),
     ["coat_white_happy", "neck_bowtie", "face_glasses", "head_crown"],
   );
+  // Quack expression uses coat_<coat>_quack and preserves opaque facewear (sunglasses/pixel_shades)
+  assert.deepEqual(layerNamesForState(full, "quack"), [
+    "coat_white_quack",
+    "neck_bowtie",
+    "face_sunglasses",
+    "head_crown",
+  ]);
+  assert.deepEqual(layerNamesForState(full, "happy"), [
+    "coat_white_happy",
+    "neck_bowtie",
+    "head_crown",
+  ]);
 
-  // Verify every emitted layer asset actually exists on disk
-  for (const layer of layerNamesForState(full, false)) {
+  // Verify every emitted layer asset actually exists on disk (normal + quack)
+  for (const layer of [...layerNamesForState(full, false), ...layerNamesForState(full, "quack")]) {
     assert.ok(existsSync(resolve(ROOT, `mobile/www/assets/wardrobe/png/${layer}.png`)));
     assert.ok(existsSync(resolve(ROOT, `mobile/www/assets/wardrobe/gif_sheets/${layer}_sheet.png`)));
   }
@@ -362,7 +403,21 @@ test("DuckStageRenderer frame-locks all layers in gif mode and stops rAF in png 
       assert.deepEqual(call.args, [7 * 300, 0, 300, 300, 0, 0, 240, 240]);
     }
 
-    await renderer.setState({ mode: "png" });
+    // Quack expression in GIF mode uses coat_black_quack_sheet while preserving sunglasses
+    drawCalls.length = 0;
+    await renderer.setState({ expression: "quack" });
+    const quackDrawn = drawCalls.filter((c) => c.op === "draw");
+    assert.deepEqual(
+      quackDrawn.map((c) => c.src),
+      [
+        "./assets/wardrobe/gif_sheets/coat_black_quack_sheet.png",
+        "./assets/wardrobe/gif_sheets/neck_scarf_sheet.png",
+        "./assets/wardrobe/gif_sheets/face_sunglasses_sheet.png",
+        "./assets/wardrobe/gif_sheets/head_crown_sheet.png",
+      ],
+    );
+
+    await renderer.setState({ mode: "png", expression: "normal" });
     assert.equal(rafQueue.size, 0);
     assert.ok(cancelledRafs.length >= 1);
 

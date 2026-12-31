@@ -9,6 +9,7 @@ from wardrobe import DEFAULT_WARDROBE, WardrobeState
 
 VALID_APPEARANCE_MODES = ("png", "gif")
 VALID_INTERVALS = (20, 900, 1800, 3600)
+VALID_LEFT_CLICK_ACTIONS = ("pet", "quack")
 VALID_DOUBLE_CLICK_ACTIONS = ("chat", "repeat", "pet")
 
 
@@ -32,6 +33,7 @@ def default_settings() -> dict:
         "interval": 1800,
         "dnd": False,
         "sound_enabled": True,
+        "left_click_action": "pet",
         "double_click_action": "chat",
         "ai": AIConfig().to_dict(),
     }
@@ -57,6 +59,9 @@ def _normalize_settings(data: dict) -> dict:
 
     dnd = data.get("dnd") if isinstance(data.get("dnd"), bool) else False
     sound_enabled = data.get("sound_enabled") if isinstance(data.get("sound_enabled"), bool) else True
+    left_click_action = data.get("left_click_action")
+    if left_click_action not in VALID_LEFT_CLICK_ACTIONS:
+        left_click_action = "pet"
     double_click_action = data.get("double_click_action")
     if double_click_action not in VALID_DOUBLE_CLICK_ACTIONS:
         double_click_action = "chat"
@@ -68,6 +73,7 @@ def _normalize_settings(data: dict) -> dict:
         "interval": interval,
         "dnd": dnd,
         "sound_enabled": sound_enabled,
+        "left_click_action": left_click_action,
         "double_click_action": double_click_action,
         "ai": AIConfig.from_dict(data.get("ai")).to_dict(),
     }

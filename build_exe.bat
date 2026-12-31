@@ -9,13 +9,13 @@ echo.
 
 cd /d "%~dp0code"
 
-echo [1/3] Checking PyInstaller...
-python -m PyInstaller --version >nul 2>&1
+echo [1/3] Checking PyInstaller, PySide6 and pygame-ce...
+python -c "import PyInstaller, PySide6, pygame.mixer" >nul 2>&1
 if errorlevel 1 (
-    echo PyInstaller not found. Installing via pip...
-    python -m pip install -U pyinstaller
+    echo Installing missing dependencies via pip...
+    python -m pip install pyinstaller -r requirements.txt
     if errorlevel 1 (
-        echo [ERROR] Failed to install PyInstaller. Please check Python / network.
+        echo [ERROR] Failed to install dependencies. Please check Python / network.
         pause
         exit /b 1
     )
@@ -29,6 +29,7 @@ python -m PyInstaller ^
     --onefile ^
     --windowed ^
     --name "DesktopRubberDuck" ^
+    --version-file "%~dp0tools\windows_version.txt" ^
     --icon "%~dp0code\assets\duck.ico" ^
     --add-data "%~dp0code\assets;assets" ^
     --distpath "%~dp0release" ^
@@ -40,6 +41,9 @@ python -m PyInstaller ^
     --exclude-module PySide6.QtQml ^
     --exclude-module PySide6.Qt3DCore ^
     --exclude-module PySide6.QtMultimedia ^
+    --exclude-module numpy ^
+    --exclude-module pygame.tests ^
+    --exclude-module pygame.examples ^
     "%~dp0code\main.py"
 
 if errorlevel 1 (

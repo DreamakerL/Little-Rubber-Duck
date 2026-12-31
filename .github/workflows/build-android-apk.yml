@@ -44,10 +44,26 @@ jobs:
 
           python3 - <<'PY'
           import glob
+          import json
           import os
           import re
           import shutil
           import subprocess
+
+          # Capacitor creates a fresh Gradle project with versionName "1.0".
+          with open("package.json", encoding="utf-8") as fh:
+              version = json.load(fh)["version"]
+          major, minor, patch = map(int, version.split("."))
+          version_code = major * 10000 + minor * 100 + patch
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, encoding="utf-8") as fh:
+              gradle = fh.read()
+          gradle, names = re.subn(r'versionName\s+"[^"]+"', f'versionName "{version}"', gradle)
+          gradle, codes = re.subn(r"versionCode\s+\d+", f"versionCode {version_code}", gradle)
+          if (names, codes) != (1, 1):
+              raise RuntimeError("Failed to set Android app version")
+          with open(gradle_path, "w", encoding="utf-8") as fh:
+              fh.write(gradle)
 
           src_icon = "www/assets/icon-512.png"
           targets = sorted(glob.glob("android/app/src/main/res/mipmap-*/ic_launcher*.png"))

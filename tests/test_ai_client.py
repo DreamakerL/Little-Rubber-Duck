@@ -222,6 +222,7 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertIs(defaults["dnd"], False)
         self.assertIs(defaults["sound_enabled"], True)
         self.assertEqual(defaults["double_click_action"], "chat")
+        self.assertEqual(defaults["left_click_action"], "pet")
         self.assertEqual(defaults["ai"], ai_client.AIConfig().to_dict())
 
     def test_load_settings_missing_and_corrupt_and_non_dict_fallback(self):
@@ -250,6 +251,7 @@ class SettingsStoreTests(unittest.TestCase):
                         "dnd": "false",
                         "sound_enabled": 0,
                         "double_click_action": "quack",
+                        "left_click_action": ["quack"],
                         "ai": {"enabled": "yes", "protocol": "xml", "temperature": 9.9, "timeout_sec": False},
                     }
                 ),
@@ -265,6 +267,7 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(loaded["interval"], 1800)
             self.assertIs(loaded["dnd"], False)
             self.assertIs(loaded["sound_enabled"], True)
+            self.assertEqual(loaded["left_click_action"], "pet")
             self.assertEqual(loaded["double_click_action"], "chat")
             self.assertIs(loaded["ai"]["enabled"], False)
             self.assertEqual(loaded["ai"]["protocol"], "openai_chat")

@@ -1,12 +1,15 @@
-const CACHE_NAME = "duck-pwa-v4";
+const CACHE_NAME = "duck-pwa-v5";
 
 const WARDROBE_LAYERS = [
   "coat_black",
   "coat_black_happy",
+  "coat_black_quack",
   "coat_white",
   "coat_white_happy",
+  "coat_white_quack",
   "coat_yellow",
   "coat_yellow_happy",
+  "coat_yellow_quack",
   "face_blush",
   "face_glasses",
   "face_pixel_shades",
@@ -27,6 +30,7 @@ const PRECACHE_ASSETS = [
   "./manifest.json",
   "./css/app.css",
   "./js/app.js",
+  "./js/quack.js",
   "./js/duck_brain.js",
   "./js/ai_client.js",
   "./js/wardrobe.js",
@@ -35,6 +39,7 @@ const PRECACHE_ASSETS = [
   "./assets/icon-512.png",
   "./assets/chime.wav",
   "./assets/chime_done.wav",
+  "./assets/quack.wav",
   "./assets/pomodoro_start.wav",
   ...WARDROBE_LAYERS.map((name) => `./assets/wardrobe/png/${name}.png`),
   ...WARDROBE_LAYERS.map((name) => `./assets/wardrobe/gif_sheets/${name}_sheet.png`),

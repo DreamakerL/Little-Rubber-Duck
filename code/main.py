@@ -62,6 +62,7 @@ from ai_client import (
     send_chat,
     test_connection,
 )
+from duck_audio import QuackPlayer
 from duck_brain import INTERVALS, PET_RESPONSES, SKINS, DialogueEngine, LifeScheduler
 from settings_store import load_settings, save_settings
 from wardrobe import (
@@ -84,6 +85,10 @@ APPEARANCE_MODES = {                                                            
 WARDROBE_MODE_LABELS = {
     "png": "经典静态 PNG",
     "gif": "摇摆动图 GIF",
+}
+LEFT_CLICK_ACTIONS = {
+    "pet": "摸头（冒爱心）",
+    "quack": "叫一声（嘎）",
 }
 DOUBLE_CLICK_ACTIONS = {
     "chat": "打开聊天窗口",
@@ -129,6 +134,7 @@ def _wardrobe_layer_names():
     for coat in COATS:
         names.append(f"coat_{coat}")
         names.append(f"coat_{coat}_happy")
+        names.append(f"coat_{coat}_quack")
     for key in HEADWEARS:
         if key != "none":
             names.append(f"head_{key}")
@@ -142,7 +148,7 @@ def _wardrobe_layer_names():
 
 
 class WardrobeRenderer:
-    """预加载 18 张分层 PNG 与 18 份分层 GIF，并按槽位顺序实时合成。"""
+    """预加载 21 张分层 PNG 与 21 份分层 GIF（含普通/开心/张嘴嘎），并按槽位顺序实时合成。"""
 
     def __init__(self, size=DUCK_SIZE):
         self.size = size
@@ -165,24 +171,40 @@ class WardrobeRenderer:
                     if name == "coat_yellow":
                         self.gif_delay_ms = delay
 
-    def _layer_keys(self, state: WardrobeState, is_happy: bool = False):
-        keys = [f"coat_{state.coat}_happy" if is_happy else f"coat_{state.coat}"]
+    def _resolve_expression(self, is_happy: bool = False, expression: str | None = None) -> str:
+        if expression in ("normal", "happy", "quack"):
+            return expression
+        return "happy" if is_happy else "normal"
+
+    def _layer_keys(self, state: WardrobeState, is_happy: bool = False, expression: str | None = None):
+        expr = self._resolve_expression(is_happy=is_happy, expression=expression)
+        if expr == "happy":
+            coat_key = f"coat_{state.coat}_happy"
+        elif expr == "quack":
+            coat_key = f"coat_{state.coat}_quack"
+        else:
+            coat_key = f"coat_{state.coat}"
+        keys = [coat_key]
         if state.neckwear != "none":
             keys.append(f"neck_{state.neckwear}")
-        vis_face = state.visible_facewear(is_happy)
+        vis_face = state.visible_facewear(expr == "happy")
         if vis_face != "none":
             keys.append(f"face_{vis_face}")
         if state.headwear != "none":
             keys.append(f"head_{state.headwear}")
         return keys
 
-    def compose_state_png(self, state: WardrobeState, is_happy: bool = False):
-        layers = [self.png_layers.get(key) for key in self._layer_keys(state, is_happy)]
+    def compose_state_png(self, state: WardrobeState, is_happy: bool = False, expression: str | None = None):
+        layers = [
+            self.png_layers.get(key)
+            for key in self._layer_keys(state, is_happy=is_happy, expression=expression)
+        ]
         return compose_layers(layers, size=self.size)
 
-    def compose_state_gif(self, state: WardrobeState, is_happy: bool = False):
+    def compose_state_gif(self, state: WardrobeState, is_happy: bool = False, expression: str | None = None):
         frame_lists = [
-            self.gif_layers.get(key) for key in self._layer_keys(state, is_happy)
+            self.gif_layers.get(key)
+            for key in self._layer_keys(state, is_happy=is_happy, expression=expression)
         ]
         frame_lists = [frames for frames in frame_lists if frames]
         if not frame_lists:
@@ -1228,11 +1250,14 @@ class DuckWindow(QWidget):
         self.wardrobe = WardrobeState.from_dict(cfg["wardrobe"])
         self.skin = self.wardrobe.matching_preset() or "custom"
         self.appearance_mode = cfg["appearance_mode"]                               # 外观模式："png"（默认静态皮肤）或 "gif"（摇摆动图皮肤）
-        self.is_happy = False                                                       # 当前是否处于摸头/顿悟的 2 秒开心状态
+        self._set_expression("normal")
         self.interval = cfg["interval"]
         self.dnd = cfg["dnd"]
         self.sound_enabled = cfg["sound_enabled"]                                   # 是否开启轻柔提示音效（默认开启，右键可随时关闭）
+        self.left_click_action = cfg["left_click_action"]
         self.double_click_action = cfg["double_click_action"]
+        self.quack_player = QuackPlayer(resource_path("assets/quack.wav"))
+        self._sync_quack_audio()
         self.ai_config = AIConfig.from_dict(cfg["ai"])                              # 加载多协议 AI 配置，默认关闭并安全使用离线语料
         self.engine = DialogueEngine()
         self.scheduler = LifeScheduler(rest_minutes=45)                             # 初始化实例属性：皮肤、主动对话间隔(秒)、勿扰(默认关)、对话引擎(创建对话类实例)、作息提醒间隔(创建日程类实例)
@@ -1295,6 +1320,10 @@ class DuckWindow(QWidget):
         self.happy_timer.setSingleShot(True)                                        # 设置单次计时
         self.happy_timer.timeout.connect(self._end_happy)                           # 摸头或顿悟后展示 2 秒开心爱心图/动图，再自动切回当前装扮
 
+        self.quack_timer = QTimer(self)
+        self.quack_timer.setSingleShot(True)
+        self.quack_timer.timeout.connect(self._end_quack)
+
         self.gif_timer = QTimer(self)                                               # 仅在 GIF 外观模式下启动的逐帧刷新闹钟，PNG 模式下关闭以节省资源
         self.gif_timer.timeout.connect(self._advance_gif_frame)
         if self.appearance_mode == "gif" and self.active_gif_normal:
@@ -1336,11 +1365,18 @@ class DuckWindow(QWidget):
             self.active_gif_happy = self.gif_frames.get("happy", [])
         else:
             self.active_png_happy = self.wardrobe_renderer.compose_state_png(
-                self.wardrobe, is_happy=True
+                self.wardrobe, expression="happy"
             )
             self.active_gif_happy = self.wardrobe_renderer.compose_state_gif(
-                self.wardrobe, is_happy=True
+                self.wardrobe, expression="happy"
             )
+
+        self.active_png_quack = self.wardrobe_renderer.compose_state_png(
+            self.wardrobe, expression="quack"
+        )
+        self.active_gif_quack = self.wardrobe_renderer.compose_state_gif(
+            self.wardrobe, expression="quack"
+        )
 
     def _save_settings(self):
         save_settings(
@@ -1351,22 +1387,40 @@ class DuckWindow(QWidget):
                 "interval": self.interval,
                 "dnd": self.dnd,
                 "sound_enabled": self.sound_enabled,
+                "left_click_action": self.left_click_action,
                 "double_click_action": self.double_click_action,
                 "ai": self.ai_config.to_dict(),
             },
             self.settings_path,
         )
 
-    def _refresh_duck_display(self):                                                # 根据当前外观模式（PNG/GIF）和装扮统一刷新小黄鸭画面
-        frames = self.active_gif_happy if self.is_happy else self.active_gif_normal
+    def _set_expression(self, expression: str):
+        self.expression = expression if expression in ("normal", "happy", "quack") else "normal"
+        self.is_happy = self.expression == "happy"
+
+    def _current_gif_frames(self):
+        if self.expression == "happy":
+            return self.active_gif_happy
+        if self.expression == "quack":
+            return self.active_gif_quack
+        return self.active_gif_normal
+
+    def _current_png_pixmap(self):
+        if self.expression == "happy":
+            return self.active_png_happy
+        if self.expression == "quack":
+            return self.active_png_quack
+        return self.active_png_normal
+
+    def _refresh_duck_display(self):                                                # 根据当前外观模式（PNG/GIF）和装扮表情统一刷新小黄鸭画面
+        frames = self._current_gif_frames()
         if self.appearance_mode == "gif" and frames:
             self.label.setPixmap(frames[self.gif_frame_idx % len(frames)])
         else:
-            pix = self.active_png_happy if self.is_happy else self.active_png_normal
-            self.label.setPixmap(pix)
+            self.label.setPixmap(self._current_png_pixmap())
 
     def _advance_gif_frame(self):                                                   # GIF 模式下推进到下一帧
-        frames = self.active_gif_happy if self.is_happy else self.active_gif_normal
+        frames = self._current_gif_frames()
         if not frames:
             return
         self.gif_frame_idx = (self.gif_frame_idx + 1) % len(frames)
@@ -1389,8 +1443,9 @@ class DuckWindow(QWidget):
     def set_wardrobe(self, state: WardrobeState):
         self.wardrobe = state
         self.skin = state.matching_preset() or "custom"
-        self.is_happy = False
+        self._set_expression("normal")
         self.happy_timer.stop()
+        self.quack_timer.stop()
         self._rebuild_active_composites()
         self._refresh_duck_display()
         if self.wardrobe_win is not None:
@@ -1400,6 +1455,25 @@ class DuckWindow(QWidget):
     def set_skin(self, key):
         self.set_wardrobe(WardrobeState.from_preset(key))                           # 切换经典预设装扮（委托给自由换装状态，保留 GIF 节拍）
 
+    def _sync_quack_audio(self):
+        if self.sound_enabled and self.left_click_action == "quack":
+            self.quack_player.prepare()
+        elif self.quack_player.sample is not None:
+            self.quack_player.close()
+
+    def set_left_click_action(self, action: str):
+        if action not in LEFT_CLICK_ACTIONS:
+            return
+        self.single_click_timer.stop()
+        self.left_click_action = action
+        self._sync_quack_audio()
+        self._save_settings()
+        if action == "quack" and self.double_click_action != "repeat":
+            self.bubble.show_message(
+                "想连点嘎嘎叫？右键「左键双击反馈」，选「跟随单击（连点不聊天）」。",
+                self.frameGeometry(), clickable=False,
+            )
+
     def set_double_click_action(self, action: str):
         if action not in DOUBLE_CLICK_ACTIONS:
             return
@@ -1408,20 +1482,39 @@ class DuckWindow(QWidget):
         self._save_settings()
 
     def show_happy(self):
-        self.is_happy = True
+        self.quack_timer.stop()
+        self._set_expression("happy")
         self._refresh_duck_display()
         self.happy_timer.start(2000)                                                # 切换 happy 表情 2 秒（跟随当前 PNG/GIF 模式）
 
     def _end_happy(self):
-        self.is_happy = False
-        self._refresh_duck_display()
+        if self.is_happy:
+            self._set_expression("normal")
+            self._refresh_duck_display()
 
-    def trigger_left_click(self):                                                   # 左键轻点触发摸头反馈
-        self._trigger_action("pet")
+    def quack_duck(self):
+        # 音频立即进入混音器，定时器只控制表情，绝不延后或合并播放。
+        if self.sound_enabled and not self.quack_player.play():
+            play_chime("quack.wav")
+        self.happy_timer.stop()
+        self._set_expression("quack")
+        self._refresh_duck_display()
+        self.quack_timer.start(150)
+
+    def _end_quack(self):
+        if self.expression == "quack":
+            self.quack_timer.stop()
+            self._set_expression("normal")
+            self._refresh_duck_display()
+
+    def trigger_left_click(self):
+        self._trigger_action(self.left_click_action)
 
     def _trigger_action(self, action):
         if action == "chat":
             self.open_chat_window()
+        elif action == "quack":
+            self.quack_duck()
         elif action == "pet":
             self.pet_duck()
 
@@ -1518,6 +1611,7 @@ class DuckWindow(QWidget):
         self.double_press = False
 
     def _begin_press(self, event, *, double=False):
+        self._end_quack()  # 快速连点时先合嘴，松手再张嘴，上一声继续播放
         self.press_pos = event.globalPosition().toPoint()
         self.press_timestamp = event.timestamp()
         self.drag_offset = self.press_pos - self.frameGeometry().topLeft()
@@ -1534,6 +1628,9 @@ class DuckWindow(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
+            if self.double_click_action == "repeat":
+                self._begin_press(event)
+                return
             # Qt 用双击事件表示第二次按下。只有第一下确实点过，才可能组成双击。
             self._begin_press(event, double=self.single_click_timer.isActive())
             self.single_click_timer.stop()
@@ -1561,13 +1658,16 @@ class DuckWindow(QWidget):
         self._reset_press()
         if dragged:
             return
+        if self.double_click_action == "repeat":
+            self.trigger_left_click()
+            return
         if double:
             self._trigger_action(self.double_click_action)
             return
 
         # 系统从第一次按下开始计时。跟随单击时无须等，松手就响应。
         wait_ms = QApplication.doubleClickInterval() - held_ms
-        if self.double_click_action == "repeat" or wait_ms <= 0:
+        if wait_ms <= 0:
             self.trigger_left_click()
         else:
             self.single_click_timer.start(wait_ms)
@@ -1587,14 +1687,18 @@ class DuckWindow(QWidget):
         menu.addAction("自由换装衣橱…", self.open_wardrobe_dialog)
         menu.addAction("AI 对话设置…", self.open_ai_settings_dialog)
 
-        double_menu = menu.addMenu("左键双击反馈")
-        double_group = QActionGroup(double_menu)
-        for key, label in DOUBLE_CLICK_ACTIONS.items():
-            act = QAction(label, double_menu, checkable=True)
-            act.setChecked(self.double_click_action == key)
-            act.triggered.connect(lambda _c=False, k=key: self.set_double_click_action(k))
-            double_group.addAction(act)
-            double_menu.addAction(act)
+        for title, choices, selected, setter in (
+            ("左键单击反馈", LEFT_CLICK_ACTIONS, self.left_click_action, self.set_left_click_action),
+            ("左键双击反馈", DOUBLE_CLICK_ACTIONS, self.double_click_action, self.set_double_click_action),
+        ):
+            submenu = menu.addMenu(title)
+            group = QActionGroup(submenu)
+            for key, label in choices.items():
+                act = QAction(label, submenu, checkable=True)
+                act.setChecked(selected == key)
+                act.triggered.connect(lambda _c=False, k=key, change=setter: change(k))
+                group.addAction(act)
+                submenu.addAction(act)
 
         remind_menu = menu.addMenu("主动提醒设置")
         interval_group = QActionGroup(remind_menu)
@@ -1640,6 +1744,7 @@ class DuckWindow(QWidget):
 
     def set_sound_enabled(self, enabled):
         self.sound_enabled = enabled
+        self._sync_quack_audio()
         self._save_settings()
 
     def toggle_pomodoro(self):                                                      # 开启或取消 25 分钟番茄钟
@@ -1660,6 +1765,8 @@ class DuckWindow(QWidget):
         self.single_click_timer.stop()
         self._reset_press()
         self.happy_timer.stop()
+        self.quack_timer.stop()
+        self.quack_player.close()
         self.gif_timer.stop()
         self.remind_timer.stop()
         self.pomodoro_timer.stop()
@@ -1686,7 +1793,7 @@ def main():
     win.closed.connect(app.quit)
     win.show()
     QTimer.singleShot(400, lambda: win.bubble.show_message(
-        "咕嘎~ 我来陪你啦！轻点摸摸我，右键可以自由换装，也能设置双击反应哦~", win.frameGeometry()
+        "咕嘎~ 右键可以换装、设置摸头或鸭叫，还能选择双击反应哦~", win.frameGeometry()
     ))
     return app.exec()                                                              # 直到app.quit触发app.exec才return 0 然后main return 0交给SystemExit 退出所有程序
 

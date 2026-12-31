@@ -4,6 +4,10 @@ __pycache__/
 *$py.class
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 
 # 虚拟环境
 .venv/
@@ -18,6 +22,8 @@ release/
 *.exe
 *.apk
 *.aab
+*.apks
+*.idsig
 
 # 编辑器个人配置、系统垃圾与临时文件
 .vscode/
@@ -32,6 +38,14 @@ desktop.ini
 
 # 运行时本地个人设置、个人笔记与开发过程草稿（不推到公开仓库）
 settings.json
+settings.json.*
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pem
 GitHub零基础发布保姆级教程.md
 docs/superpowers/
 .worktrees/
@@ -40,3 +54,5 @@ docs/superpowers/
 # Mobile Capacitor build artifacts (generated on CI / local Android build)
 mobile/node_modules/
 mobile/android/
+mobile/.gradle/
+mobile/local.properties

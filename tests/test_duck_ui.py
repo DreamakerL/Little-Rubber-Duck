@@ -6,11 +6,15 @@ import tempfile
 import threading
 import time
 import unittest
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 CODE_DIR = Path(__file__).resolve().parent.parent / "code"
 if str(CODE_DIR) not in sys.path:
@@ -368,7 +372,7 @@ class DuckUITests(unittest.TestCase):
 
             self.assertNotIn("外观风格", submenu_titles)
             self.assertNotIn("切换装扮", submenu_titles)
-            self.assertNotIn("左键点击反馈", submenu_titles)
+            self.assertIn("左键单击反馈", submenu_titles)
             self.assertIn("自由换装衣橱…", action_titles)
             self.assertIn("AI 对话设置…", action_titles)
 
@@ -383,6 +387,13 @@ class DuckUITests(unittest.TestCase):
             self.assertFalse(double_actions["打开聊天窗口"].isChecked())
             self.assertEqual(win.double_click_action, "repeat")
             self.assertEqual(load_settings(self._settings_path)["double_click_action"], "repeat")
+            single_menu = next(a.menu() for a in menu.actions() if a.text() == "左键单击反馈")
+            single_actions = {a.text(): a for a in single_menu.actions()}
+            self.assertTrue(single_actions["摸头（冒爱心）"].isChecked())
+            single_actions["叫一声（嘎）"].trigger()
+            self.assertFalse(single_actions["摸头（冒爱心）"].isChecked())
+            self.assertEqual(load_settings(self._settings_path)["left_click_action"], "quack")
+            self.assertEqual(win.double_click_action, "repeat")
         finally:
             win.close()
 
@@ -413,6 +424,74 @@ class DuckUITests(unittest.TestCase):
             self.assertEqual(pet.call_count, 3)
             self.assertIsNone(win.chat_win)
             self.assertFalse(win.single_click_timer.isActive())
+
+    def test_rapid_quacks_reach_mixed_output_without_truncation(self):
+        # SDL writes real mixer output to a file without using the user's speakers.
+        output = Path(self._tmpdir.name) / "mix.raw"
+        with mock.patch.dict(os.environ, SDL_AUDIODRIVER="disk", SDL_DISKAUDIOFILE=str(output)):
+            win = duck_main.DuckWindow()
+            try:
+                win.set_double_click_action("repeat")
+                win.set_left_click_action("quack")
+                win.show()
+                self.app.processEvents()
+                sample = win.quack_player.sample
+                self.assertIsNotNone(sample)
+                start = win.pos() + QPoint(70, 70)
+                for _ in range(4):
+                    for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+                        _send_left_mouse(win, kind, start)
+                        _send_left_mouse(win, QEvent.MouseButtonRelease, start)
+                        self.assertEqual(win.expression, "quack")
+                        self.assertFalse(win.single_click_timer.isActive())
+                        QTest.qWait(75)
+                self.assertIsNone(win.chat_win)
+                self.assertTrue(_wait_until(lambda: sample.get_num_channels() == 0))
+            finally:
+                win.close()
+
+        with wave.open(str(CODE_DIR / "assets/quack.wav"), "rb") as wav:
+            pcm = wav.readframes(wav.getnframes())
+        original = np.frombuffer(pcm, dtype="<i2")[::2].astype(float)
+        mixed = np.fromfile(output, dtype="<i2")[::2].astype(float)
+        # Locate each copy of the original in the mix, then verify the entire tail of each.
+        corr = np.correlate(mixed, original, mode="valid") / (original @ original)
+        matches = np.flatnonzero(corr > 0.35)
+        groups = np.split(matches, np.where(np.diff(matches) > 100)[0] + 1)
+        self.assertEqual(len(groups), 8)
+        expected = np.zeros_like(mixed)
+        for group in groups:
+            start = group[np.argmax(corr[group])]
+            expected[start:start + len(original)] += original * 0.5
+        self.assertLess(np.max(np.abs(mixed - expected)), 5)
+
+    def test_quack_preserves_outfit_mute_and_drag_behavior(self):
+        win = duck_main.DuckWindow()
+        self.addCleanup(win.close)
+        win.set_wardrobe(WardrobeState(coat="black", facewear="sunglasses", neckwear="scarf"))
+        win.set_double_click_action("repeat")
+        win.set_left_click_action("quack")
+        win.show()
+        self.app.processEvents()
+        with mock.patch.object(win.quack_player, "play", return_value=True) as play:
+            QTest.mouseDClick(win.windowHandle(), Qt.LeftButton)
+            self.assertEqual(play.call_count, 2)
+            self.assertEqual(win.label.pixmap().cacheKey(), win.active_png_quack.cacheKey())
+            win.set_appearance_mode("gif")
+            self.assertEqual(win.label.pixmap().cacheKey(), win.active_gif_quack[win.gif_frame_idx].cacheKey())
+            pos = win.pos() + QPoint(70, 70)
+            _send_left_mouse(win, QEvent.MouseButtonDblClick, pos)
+            _send_left_mouse(win, QEvent.MouseButtonRelease, pos + QPoint(45, 0))
+            self.assertEqual(play.call_count, 2)
+            win.set_sound_enabled(False)
+            win.trigger_left_click()
+            self.assertEqual(play.call_count, 2)
+            self.assertEqual(win.expression, "quack")
+            self.assertTrue(_wait_until(lambda: win.expression == "normal"))
+            win.set_left_click_action("pet")
+            win.trigger_left_click()
+            self.assertTrue(win.is_happy)
+            self.assertFalse(win.quack_timer.isActive())
 
     def test_small_diagonal_jitter_is_one_click_and_orphan_release_is_ignored(self):
         win = duck_main.DuckWindow()
@@ -709,6 +788,7 @@ class DuckUITests(unittest.TestCase):
             win1.set_dnd(True)
             win1.set_sound_enabled(False)
             win1.set_double_click_action("repeat")
+            win1.set_left_click_action("quack")
         finally:
             win1.close()
 
@@ -719,6 +799,7 @@ class DuckUITests(unittest.TestCase):
         self.assertTrue(saved_raw["dnd"])
         self.assertFalse(saved_raw["sound_enabled"])
         self.assertEqual(saved_raw["double_click_action"], "repeat")
+        self.assertEqual(saved_raw["left_click_action"], "quack")
         self.assertEqual(saved_raw["ai"], seeded["ai"])
 
         win2 = duck_main.DuckWindow(settings_path=self._settings_path)
@@ -731,6 +812,7 @@ class DuckUITests(unittest.TestCase):
             self.assertTrue(win2.dnd)
             self.assertFalse(win2.sound_enabled)
             self.assertEqual(win2.double_click_action, "repeat")
+            self.assertEqual(win2.left_click_action, "quack")
             self.assertEqual(win2.ai_config.to_dict(), seeded["ai"])
             self.assertEqual(
                 win2.label.pixmap().cacheKey(),

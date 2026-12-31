@@ -45,7 +45,7 @@ class TestMobileCapacitorConfig(unittest.TestCase):
         pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
 
         self.assertEqual(pkg.get("name"), "little-rubber-duck-mobile")
-        self.assertEqual(pkg.get("version"), "2.0.0")
+        self.assertEqual(pkg.get("version"), "2.0.1")
         self.assertIs(pkg.get("private"), True)
 
         deps = pkg.get("dependencies", {})
@@ -65,6 +65,8 @@ class TestMobileCapacitorConfig(unittest.TestCase):
         lock = json.loads(lock_path.read_text(encoding="utf-8"))
         self.assertEqual(lock.get("name"), "little-rubber-duck-mobile")
         self.assertIn("packages", lock)
+        self.assertEqual(lock["version"], "2.0.1")
+        self.assertEqual(lock["packages"][""]["version"], lock["version"])
 
     def test_capacitor_config_json(self):
         cfg_path = MOBILE_DIR / "capacitor.config.json"

@@ -244,9 +244,9 @@ test("index.html uses relative paths, mobile viewport meta, canvas, 3 tabs, and 
   }
 });
 
-test("sw.js precaches all core files, audio, icons, 18 PNGs, and 18 sprite sheets that exist on disk", async () => {
+test("sw.js precaches all core files, audio, icons, 21 PNGs, and 21 sprite sheets that exist on disk", async () => {
   const swSource = readWww("sw.js");
-  assert.match(swSource, /CACHE_NAME\s*=\s*["']duck-pwa-v4["']/);
+  assert.match(swSource, /CACHE_NAME\s*=\s*["']duck-pwa-v5["']/);
 
   const harness = createSwHarness();
   await harness.dispatchLifecycle("install");
@@ -258,6 +258,7 @@ test("sw.js precaches all core files, audio, icons, 18 PNGs, and 18 sprite sheet
     "./manifest.json",
     "./css/app.css",
     "./js/app.js",
+    "./js/quack.js",
     "./js/duck_brain.js",
     "./js/ai_client.js",
     "./js/wardrobe.js",
@@ -266,18 +267,18 @@ test("sw.js precaches all core files, audio, icons, 18 PNGs, and 18 sprite sheet
     "./assets/icon-512.png",
     "./assets/chime.wav",
     "./assets/chime_done.wav",
+    "./assets/quack.wav",
     "./assets/pomodoro_start.wav",
   ];
   const pngLayers = listFiles("assets/wardrobe/png", ".png");
   const sheetLayers = listFiles("assets/wardrobe/gif_sheets", "_sheet.png");
-  assert.equal(pngLayers.length, 18, "Expected 18 wardrobe PNG layers");
-  assert.equal(sheetLayers.length, 18, "Expected 18 wardrobe sprite sheets");
+  assert.equal(pngLayers.length, 21, "Expected 21 wardrobe PNG layers");
+  assert.equal(sheetLayers.length, 21, "Expected 21 wardrobe sprite sheets");
 
   const precachedSet = new Set(harness.addedUrls);
   for (const item of [...expectedCore, ...pngLayers, ...sheetLayers]) {
     assert.ok(precachedSet.has(item), `sw.js missing precache entry: ${item}`);
   }
-  assert.ok(!precachedSet.has("./assets/quack.wav"), "quack.wav must not be precached");
 
   for (const relPath of precachedSet) {
     assert.ok(relPath.startsWith("./"), `Precache path must be relative: ${relPath}`);
@@ -285,15 +286,13 @@ test("sw.js precaches all core files, audio, icons, 18 PNGs, and 18 sprite sheet
     assert.ok(existsSync(diskPath), `Precached file does not exist: ${relPath}`);
   }
 
-  // Activate cleans previous caches including duck-pwa-v2/v3
-  harness.cachesStore.set("duck-pwa-v2", new Map());
-  harness.cachesStore.set("duck-pwa-v3", new Map());
+  // Activation must evict the old silent version and all prior audio caches.
+  for (const version of [1, 2, 3, 4]) harness.cachesStore.set(`duck-pwa-v${version}`, new Map());
   harness.cachesStore.set("old-unrelated-cache", new Map());
   await harness.dispatchLifecycle("activate");
-  assert.ok(harness.deletedCaches.includes("duck-pwa-v2"));
-  assert.ok(harness.deletedCaches.includes("duck-pwa-v3"));
+  for (const version of [1, 2, 3, 4]) assert.ok(harness.deletedCaches.includes(`duck-pwa-v${version}`));
   assert.ok(harness.deletedCaches.includes("old-unrelated-cache"));
-  assert.ok(harness.cachesStore.has("duck-pwa-v4"));
+  assert.ok(harness.cachesStore.has("duck-pwa-v5"));
   assert.ok(harness.clientsClaimCalled, "sw.js should call self.clients.claim() on activate");
 });
 
@@ -344,13 +343,14 @@ test("app.css and app.js satisfy mobile safe-area, relative path, storage key, a
   assert.match(js, /from\s+["']\.\/wardrobe\.js["']/);
   assert.match(js, /duck_mobile_state_v1/);
   assert.doesNotMatch(js, /["']\/(?:assets|data|css|js|sw\.js)/);
-  assert.match(js, /\.setState\(\{\s*wardrobe\b[\s\S]*?\bmode\b[\s\S]*?\bisHappy\b[\s\S]*?\}\)/);
+  assert.match(js, /\.setState\(\{\s*wardrobe\b[\s\S]*?\bmode\b[\s\S]*?\bexpression\b[\s\S]*?\}\)/);
+  assert.match(js, /\.\/assets\/quack\.wav/);
   assert.match(js, /\.\/assets\/pomodoro_start\.wav/);
-  assert.doesNotMatch(js, /quack\.wav/);
-  assert.doesNotMatch(js, /tap_action/);
+  assert.match(js, /tap_action/);
 
   const html = readWww("index.html");
-  assert.doesNotMatch(html, /name="tap-action"/);
+  assert.match(html, /name="tap-action"\s+value="pet"/);
+  assert.match(html, /name="tap-action"\s+value="quack"/);
 });
 
 test("mobile UX fixes: inline SVG gradient stroke, 16px input font-size, and non-blocking toast", () => {
