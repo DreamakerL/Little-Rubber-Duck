@@ -1,5 +1,6 @@
 import { DialogueEngine, LifeScheduler } from "./duck_brain.js";
 import { QuackPlayer } from "./quack.js";
+import { connectOverlay, syncOverlay, resetOverlay } from "./overlay.js";
 import {
   PROTOCOLS,
   PROVIDER_PRESETS,
@@ -187,6 +188,7 @@ function loadState(wardrobeMeta) {
 }
 
 function saveState(state) {
+  syncOverlay(state);
   try {
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
@@ -259,6 +261,7 @@ async function initApp() {
   const corpus = await fetchCorpus();
   const wardrobeMeta = corpus.wardrobe ?? FALLBACK_CORPUS.wardrobe;
   let state = loadState(wardrobeMeta);
+  connectOverlay(() => state);
 
   const engine = new DialogueEngine(corpus);
   const scheduler = new LifeScheduler(corpus, 45);
@@ -1280,6 +1283,7 @@ async function initApp() {
       return;
     }
     clearSavedState();
+    resetOverlay();
     state = defaultState();
     stopPomoTimer();
     engine.debugStep = 0;

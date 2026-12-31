@@ -56,8 +56,8 @@ class TestMobileCapacitorConfig(unittest.TestCase):
         self.assertEqual(dev_deps.get("@capacitor/cli"), "^6.2.0")
 
         scripts = pkg.get("scripts", {})
-        self.assertEqual(scripts.get("cap:add:android"), "npx cap add android")
-        self.assertEqual(scripts.get("cap:sync"), "npx cap sync android")
+        self.assertEqual(scripts.get("cap:add:android"), "npx cap add android && python ../tools/install_android_overlay.py")
+        self.assertEqual(scripts.get("cap:sync"), "npx cap sync android && python ../tools/install_android_overlay.py")
 
     def test_mobile_package_lock_exists(self):
         lock_path = MOBILE_DIR / "package-lock.json"
@@ -197,6 +197,7 @@ class TestGitHubWorkflows(unittest.TestCase):
             self.assertNotIn("npm install", run_scripts)
             self.assertIn("npx cap add android", run_scripts)
             self.assertIn("npx cap sync android", run_scripts)
+            self.assertIn("python3 ../tools/install_android_overlay.py", run_scripts)
             self.assertIn("icon-512.png", run_scripts)
             self.assertIn("if not targets:", run_scripts)
             self.assertIn("No Android launcher icons found!", run_scripts)

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { DialogueEngine, LifeScheduler } from "../mobile/www/js/duck_brain.js";
 import { QuackPlayer } from "../mobile/www/js/quack.js";
+import { overlayOptions } from "../mobile/www/js/overlay.js";
 import {
   PROTOCOLS,
   PROVIDER_PRESETS,
@@ -35,6 +36,16 @@ import {
 } from "../mobile/www/js/wardrobe.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+test("overlay only receives appearance and playback preferences", () => {
+  const options = overlayOptions({
+    wardrobe: { ...DEFAULT_WARDROBE, facewear: "glasses" },
+    mode: "gif", tap_action: "quack", sound_enabled: false, ai: { api_key: "private" },
+  }, 96);
+  assert.deepEqual(options, {
+    ...DEFAULT_WARDROBE, facewear: "glasses", animated: true, quack: true, sound: false, size: 96,
+  });
+});
 
 test("rapid taps reuse the decoded quack but keep independent playheads", async (t) => {
   const buffer = {};

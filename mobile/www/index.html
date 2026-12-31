@@ -172,6 +172,28 @@
           <p class="settings-subtitle">自定义小黄鸭形象、提醒节奏与 AI 在线对话</p>
         </header>
 
+        <section id="overlay-card" class="card settings-card" aria-label="桌面小鸭" hidden>
+          <div class="switch-row">
+            <div class="switch-copy">
+              <h2 class="card-title">桌面小鸭</h2>
+              <p id="overlay-status" class="field-hint" role="status"></p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="overlay-toggle" aria-label="开启桌面悬浮小鸭">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+          <div class="field">
+            <label for="overlay-size">悬浮小鸭大小</label>
+            <select id="overlay-size">
+              <option value="72">小巧</option>
+              <option value="96" selected>标准</option>
+              <option value="128">大号</option>
+            </select>
+          </div>
+          <p class="field-hint">轻点互动，拖动换位置，长按回到应用。装扮、轻点反馈和静音跟随应用设置。允许通知后，还能从通知栏收起小鸭。</p>
+        </section>
+
         <section id="ai-settings-card" class="card settings-card" aria-label="AI 在线对话配置">
           <div class="switch-row">
             <div class="switch-copy">

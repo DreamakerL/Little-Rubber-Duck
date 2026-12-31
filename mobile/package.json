@@ -11,7 +11,7 @@
     "@capacitor/cli": "^6.2.0"
   },
   "scripts": {
-    "cap:add:android": "npx cap add android",
-    "cap:sync": "npx cap sync android"
+    "cap:add:android": "npx cap add android && python ../tools/install_android_overlay.py",
+    "cap:sync": "npx cap sync android && python ../tools/install_android_overlay.py"
   }
 }

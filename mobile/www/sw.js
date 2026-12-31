@@ -1,4 +1,4 @@
-const CACHE_NAME = "duck-pwa-v5";
+const CACHE_NAME = "duck-pwa-v6";
 
 const WARDROBE_LAYERS = [
   "coat_black",
@@ -31,6 +31,7 @@ const PRECACHE_ASSETS = [
   "./css/app.css",
   "./js/app.js",
   "./js/quack.js",
+  "./js/overlay.js",
   "./js/duck_brain.js",
   "./js/ai_client.js",
   "./js/wardrobe.js",

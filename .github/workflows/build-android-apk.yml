@@ -8,6 +8,11 @@ on:
       - ".github/workflows/build-android-apk.yml"
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      check_overlay:
+        type: boolean
+        description: Run floating duck tests on the Android 14 emulator
+        default: false
 
 permissions:
   contents: read
@@ -168,12 +173,19 @@ jobs:
           PY
 
           npx cap sync android
+          python3 ../tools/install_android_overlay.py
 
       - name: Build Debug APK
         working-directory: mobile/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+
+      - name: Test floating duck on a disposable Android 14 emulator
+        if: github.event_name == 'workflow_dispatch' && inputs.check_overlay
+        timeout-minutes: 15
+        working-directory: mobile/android
+        run: bash ../overlay/test-emulator.sh
 
       - name: Prepare Artifact
         run: |
