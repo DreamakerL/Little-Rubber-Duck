@@ -9,7 +9,7 @@
 <p align="center">卡在一个 bug 上？讲给小鸭听。想歇一会儿？点它几下，听它嘎嘎叫。</p>
 
 <p align="center">
-  <a href="https://github.com/DreamakerL/Little-Rubber-Duck/releases/latest/download/DesktopRubberDuck.exe"><b>下载 Windows 版</b></a>　·　
+  <a href="https://github.com/DreamakerL/Little-Rubber-Duck/releases/download/v2.0.1/DesktopRubberDuckv2.0.1.exe"><b>下载 Windows 版</b></a>　·　
   <a href="https://dreamakerl.github.io/Little-Rubber-Duck/"><b>手机网页版</b></a>　·　
   <a href="https://github.com/DreamakerL/Little-Rubber-Duck/releases/latest/download/LittleRubberDuck-Android.apk"><b>下载安卓 APK</b></a>
 </p>
@@ -47,7 +47,7 @@ Windows 版默认单击摸头、双击聊天。想让每次点击都叫一声，
 
 | 平台 | 使用方法 |
 | --- | --- |
-| Windows | 下载 [DesktopRubberDuck.exe](https://github.com/DreamakerL/Little-Rubber-Duck/releases/latest/download/DesktopRubberDuck.exe)，双击运行，无需安装 Python。 |
+| Windows | 下载 [DesktopRubberDuckv2.0.1.exe](https://github.com/DreamakerL/Little-Rubber-Duck/releases/download/v2.0.1/DesktopRubberDuckv2.0.1.exe)，双击运行，无需安装 Python。 |
 | iPhone / iPad | 用 Safari 打开[手机网页版](https://dreamakerl.github.io/Little-Rubber-Duck/)，轻点「分享 → 添加到主屏幕」。 |
 | Android | 打开[手机网页版](https://dreamakerl.github.io/Little-Rubber-Duck/)，或下载 [安卓 APK](https://github.com/DreamakerL/Little-Rubber-Duck/releases/latest/download/LittleRubberDuck-Android.apk)。APK 由 GitHub Actions 构建，使用调试签名。 |
 
